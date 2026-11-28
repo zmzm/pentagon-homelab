@@ -149,6 +149,7 @@ services:
       XDG_DATA_HOME: /state/home/.local/share
       XDG_CACHE_HOME: /state/home/.cache
       PYTHONDONTWRITEBYTECODE: "1"
+      NX_NATIVE_FILE_CACHE_DIRECTORY: /state/nx-native-cache
     volumes:
       - ../../data/flowforge-execute:/state
       - ${FLOWFORGE_PATH:-/home/pentagon-admin/Projects/flow-forge}:/runner:ro
