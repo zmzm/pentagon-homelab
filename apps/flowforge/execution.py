@@ -29,6 +29,7 @@ from flowforge_storage import atomic_json, file_transaction, find_task_index, re
 RUN_ID = re.compile(r'execution-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
 IDENTIFIER = re.compile(r'[A-Za-z0-9_-]{1,100}')
 STATE = Path(os.environ.get('FLOWFORGE_EXECUTION_STATE', '/state'))
+SHUTDOWN_GRACE_SECONDS = 15
 
 
 class Failure(Exception):
@@ -144,7 +145,8 @@ def run_record(path: Path) -> None:
         if old_handler is not None:
             signal.signal(signal.SIGTERM, old_handler)
         record['finished_at'] = time.time()
-        save_record(path, record)
+        with file_transaction(path):
+            save_record(path, record)
 
 
 class ExecutionAPI:
@@ -152,6 +154,10 @@ class ExecutionAPI:
         state.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.state = state
         self.lock = threading.Lock()
+        self.changed = threading.Condition(self.lock)
+        self.close_lock = threading.Lock()
+        self.closing = False
+        self.lifecycle_failed = False
         self.children: dict[str, subprocess.Popen] = {}
         self.singleton = (state / 'service.lock').open('a+')
         try:
@@ -169,12 +175,49 @@ class ExecutionAPI:
         except BaseException:
             self.singleton.close()
             raise
+        self.reaper = threading.Thread(target=self._reap, name='execution-reaper')
+        try:
+            self.reaper.start()
+        except BaseException:
+            self.singleton.close()
+            raise
+
+    def _reap(self) -> None:
+        """Own worker waits independently of HTTP traffic; never infer success."""
+        while True:
+            with self.changed:
+                self.changed.wait_for(lambda: self.children or self.closing)
+                if not self.children:
+                    return
+                run_id, child = next(iter(self.children.items()))
+            # At most one worker exists. Blocking wait consumes no polling CPU and
+            # holds neither the submission mutex nor the record transaction.
+            exit_code = child.wait()
+            with self.changed:
+                try:
+                    path = self.state / (run_id + '.json')
+                    with file_transaction(path):
+                        record = load_record(path)
+                        if record['status'] == 'RUNNING':
+                            record.update(status='FAILED', error='EXECUTION_INTERRUPTED_REVIEW_REQUIRED',
+                                          finished_at=time.time())
+                            save_record(path, record)
+                except Exception:
+                    # Do not lose the reaper or allow new work after a storage
+                    # failure. Restart recovery retains the existing semantics.
+                    self.lifecycle_failed = True
+                    print('Execution reconciliation failed; review required', file=sys.stderr, flush=True)
+                finally:
+                    del self.children[run_id]
+                    self.changed.notify_all()
+            # Exit status is diagnostic evidence, separate from task outcome.
+            print(f'Execution worker {run_id} exited with code {exit_code}', file=sys.stderr, flush=True)
 
     def submit(self, payload: dict) -> dict:
         data = validate_request(payload)
         with self.lock:
-            require(not any(child.poll() is None for child in self.children.values()),
-                    'WORKFLOW_BUSY', 409)
+            require(not self.closing and not self.lifecycle_failed, 'EXECUTION_SERVICE_FAILED', 503)
+            require(not self.children, 'WORKFLOW_BUSY', 409)
             context = resolve_context(data['project'])
             task = checked_task(context, data)
             report = preflight(context, data['task_id'], comprehensive=False)
@@ -199,6 +242,7 @@ class ExecutionAPI:
                         pass_fds=(self.singleton.fileno(),),
                         user=1000, group=1000, extra_groups=(),
                     )
+                    self.changed.notify_all()
             except Exception:
                 record.update(status='FAILED', error='EXECUTION_START_UNCERTAIN')
                 save_record(path, record)
@@ -209,26 +253,34 @@ class ExecutionAPI:
         require(RUN_ID.fullmatch(run_id), 'INVALID_RUN_ID')
         path = self.state / (run_id + '.json')
         require(path.is_file(), 'RUN_NOT_FOUND', 404)
-        record = load_record(path)
-        child = self.children.get(run_id)
-        if record['status'] == 'RUNNING' and child is not None and child.poll() is not None:
-            record = load_record(path)
-            if record['status'] != 'RUNNING':
-                return record
-            record.update(status='FAILED', error='EXECUTION_INTERRUPTED_REVIEW_REQUIRED')
-            save_record(path, record)
-        return record
+        with self.lock:
+            return load_record(path)
 
     def close(self) -> None:
-        for child in self.children.values():
-            if child.poll() is None:
-                os.killpg(child.pid, signal.SIGTERM)
-                try:
-                    child.wait(timeout=15)
-                except subprocess.TimeoutExpired:
-                    os.killpg(child.pid, signal.SIGKILL)
-                    child.wait()
-        self.singleton.close()
+        with self.close_lock:
+            with self.changed:
+                self.closing = True
+                children = list(self.children.values())
+                self.changed.notify_all()
+            for child in children:
+                if child.poll() is None:
+                    self._signal_worker(child, signal.SIGTERM)
+                    try:
+                        child.wait(timeout=SHUTDOWN_GRACE_SECONDS)
+                    except subprocess.TimeoutExpired:
+                        self._signal_worker(child, signal.SIGKILL)
+                        child.wait()
+            self.reaper.join()
+            # The inherited singleton FD also fences a surviving worker if the
+            # supervisor dies. Normal shutdown releases only after reaping.
+            self.singleton.close()
+
+    @staticmethod
+    def _signal_worker(child: subprocess.Popen, sig: int) -> None:
+        try:
+            os.killpg(child.pid, sig)
+        except ProcessLookupError:
+            pass  # Worker exited between the liveness check and signal.
 
 
 def serve() -> None:
@@ -277,15 +329,19 @@ def serve() -> None:
             self.end_headers()
             self.wfile.write(raw)
 
-    server = ThreadingHTTPServer(('0.0.0.0', 8084), Handler)
-    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
+    server = None
     try:
+        server = ThreadingHTTPServer(('0.0.0.0', 8084), Handler)
+        signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
-        server.server_close()
-        api.close()
+        try:
+            api.close()
+        finally:
+            if server is not None:
+                server.server_close()
 
 
 if __name__ == '__main__':

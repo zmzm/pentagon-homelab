@@ -249,6 +249,24 @@ prevents replay; interrupted workers remain failed for review. The service and
 child share a singleton lock; workspace/queue lock files are bind-mounted from
 the host's canonical lock namespace so host CLI workers cannot race this worker.
 
+The supervisor owns one condition-driven reaper thread. It blocks in the worker's
+process wait without holding the submission lock, even when no HTTP requests
+arrive. After exit it preserves `DONE`/`FAILED` records; only a still-`RUNNING`
+record becomes `FAILED` with `EXECUTION_INTERRUPTED_REVIEW_REQUIRED`. Exit codes
+are logged separately and never establish task success. Record reconciliation
+uses the existing file transaction and atomic writer. Completed handles are
+removed before another submission is allowed; reconciliation storage errors
+block further submissions until operator review/restart.
+
+Shutdown rejects new executions, sends SIGTERM to the active worker process
+group, waits up to 15 seconds, then uses SIGKILL if needed. It joins the reaper
+before releasing the singleton lock. The worker still inherits that lock FD to
+fence a replacement supervisor if its parent dies. These changes preserve the
+version-1 records and HTTP fields consumed by gateway polling and retained runs;
+they do not replay interrupted tasks. Tests use disposable local Python workers,
+including zero-exit failure and interruption cases; production acceptance requires
+a separately authorized deployment.
+
 Production queue storage is in the registered project's state directory. The local
 FlowForge tasks.jsonl is a symlink to the same queue. Directory mounts observe
 atomic replacements; the planner receives only a read-only queue mount. Source
