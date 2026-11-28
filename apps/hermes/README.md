@@ -936,14 +936,12 @@ directory-source projects, not that registration. Opening the TUI or calling
 `flowforge doctor --project mentory --json` and
 `flowforge status --project mentory --json` does not run a task.
 
-Host task execution is a separate operator action. Hermes can inspect allowlisted
-registered projects through the tools below. Its only execution tool remains the
-isolated Mentory planning adapter; it does not expose the host CLI, arbitrary
-project selection, synchronization writes, task resets or full implementation.
-For a full execution or another project, explain the available boundary and the
-need for an operator or a separately reviewed tool/policy extension. Do not replace
-an analysis request with the host three-step workflow or imply that planning marks
-the production task done. Existing headless schedules remain independent.
+Hermes can run one exact Mentory task through the production runner using the
+`task-execution` workflow and Telegram approval. This includes the execution step,
+repository edits, real queue updates and checkpoint resume. `task-analysis` stays
+planning-only. Resolve the exact task ID/hash before requesting execution; never
+substitute execution for analysis or retry an uncertain write. Existing headless
+schedules remain independent. See [approved production execution](../flowforge/README.md#approved-production-execution).
 
 ### FlowForge project inspection
 
@@ -961,12 +959,12 @@ ambiguous. The currently configured read project is `mentory`.
 
 The host catalog reports capabilities, not gateway permission. Only
 `flowforge_list_workflows` lists gateway-authorized execution workflows; it still
-lists `task-analysis` only. Agent issues include disabled or unresolved agents;
+lists `task-analysis` and `task-execution`, both requiring confirmation. Agent issues include disabled or unresolved agents;
 the existence of an agent or workflow does not establish readiness. Doctor checks
 the inspection container, never the host service environment or a model run.
 
 Project status reads production queue records, distinct from `flowforge_get_run`
-which reads private planning runs. `task_total` includes all records; `todo_count`
+which reads private planning runs or production execution attempts. `task_total` includes all records; `todo_count`
 and `counts` describe queue state, with an explicit `unknown_status_count`.
 `truncated` marks the 50-record window. Lock and session observation are explicitly
 unavailable: no host lock namespace or private OpenCode session DB is mounted.
@@ -1274,3 +1272,19 @@ Checked on 2026-10-21; installed runtime source is used to verify version-specif
 - [Z.AI provider](https://hermes-agent.nousresearch.com/docs/integrations/providers/)
 
 Approval reactions use standard [Matrix m.reaction annotations](https://spec.matrix.org/v1.16/client-server-api/#mreaction), so the existing Matrix client renders the controls.
+
+### Full FlowForge task execution
+
+The `task-execution` workflow invokes the real production runner, including its
+execution step, for one selected Mentory task. Ask Hermes to "execute next Mentory
+task" or "run f11-d1 through the full pipeline". Hermes first resolves the exact
+ID/hash using task discovery and submits that action for Telegram approval.
+Execution can modify the repository and queue and uses the configured model.
+Failed tasks use existing checkpoint resume behavior. `task-analysis` remains
+planning only. Do not create a second request after APPROVAL_REQUIRED or an
+uncertain response; the trusted relay executes and posts the outcome.
+
+`flowforge-execute` is a separate internal service with its own token and writable
+workspace/queue mounts. Gateway and relay must be rebuilt for its optional new
+workflow and prefixed run IDs; reload Hermes's MCP bridge/SOUL after deployment.
+Existing approval/state versions and planning requests remain compatible.

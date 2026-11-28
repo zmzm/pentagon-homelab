@@ -136,20 +136,25 @@ def flowforge_preview_sync(project: str, session_id: str, user_request: str):
 
 @mcp.tool()
 def flowforge_list_tasks(session_id: str, user_request: str):
-    """List eligible Mentory tasks and their content hashes before proposing planning."""
+    """List eligible Mentory tasks and hashes before proposing planning or full execution."""
     return call("/flowforge/tasks", session_id, user_request)
 
 
 @mcp.tool()
 def flowforge_get_run(run_id: str, session_id: str, user_request: str):
-    """Read planning run status and completed plans. Do not repeatedly poll in a tight loop."""
+    """Read planning or production execution status; execution IDs start with execution-. Do not repeatedly poll in a tight loop."""
     return call(f"/flowforge/runs/{urllib.parse.quote(run_id, safe='')}", session_id, user_request)
 
 
 @mcp.tool()
 def flowforge_run(workflow: str, session_id: str, user_request: str,
                   input: TaskAnalysisInput, approval_id: str | None = None):
-    """Request task-analysis planning using project=mentory, task_id, task_sha256 and
+    """Request task-analysis (planning only) or task-execution (full production runner).
+    Full execution changes the Mentory repository and real queue for one exact task;
+    use project=mentory, task_id and task_sha256 from the task list, omit context.
+    To execute next, first resolve next_task to its exact ID and hash. Never replace
+    an analysis request with execution. Failed tasks resume via runner checkpoints.
+    For task-analysis use project=mentory, task_id, task_sha256 and
     input.context for concise retrieved knowledge with citations (max 5000 chars).
     Do not use knowledge_context or other input fields. Discover tasks first. Telegram
     approval is required. The trusted listener starts the run and delivers its plans.

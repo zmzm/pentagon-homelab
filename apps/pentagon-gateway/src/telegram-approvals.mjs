@@ -235,6 +235,7 @@ export class TelegramApprovalRelay extends ApprovalRelay {
       }
     }
     const complete =
+      delivery.workflow === 'task-execution' ||
       delivery.outcome === 'FAILED' ||
       planNames.every((name) => delivery.files.some((file) => file.name === name && file.eventId));
     delivery.status = complete ? 'delivered' : 'failed';

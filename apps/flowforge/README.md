@@ -224,3 +224,50 @@ Knowledge Router retrieval without a model call. OpenCode 1.19 checks edit paths
 relative to the worktree, so the two designated outputs have explicit relative
 allowances alongside their absolute forms. The queue remains 112 done / 32 todo;
 no planning request, approval, message or paid model execution was submitted.
+
+## Approved production execution
+
+`execution.py` is a separate authenticated service, exposed through the existing
+`flowforge_run` tool as `workflow: task-execution`. Unlike task-analysis, it runs
+the production batch engine and may modify Mentory and its real queue. One exact
+`project`, `task_id` and current `task_sha256` are required; arbitrary paths,
+commands, workflow overrides and extra context are rejected. To execute next,
+Hermes resolves the task list's next_task before requesting approval.
+
+The gateway requires CONFIRM; the Telegram prompt names repository/queue changes
+and model usage. Existing durable consume-before-execute authorization remains
+unchanged. A separate token and service endpoint keep execution out of the read-only
+planner/inspector. Execution IDs have an `execution-` prefix; existing planning
+UUIDs remain valid. The existing get-run tool and approval result polling route
+to the appropriate service. Execution delivery is a terminal summary, without
+requiring planning attachments. Existing planning delivery records remain readable.
+
+The worker delegates to headless_runner.run_batch with Execution and one task.
+It retains normal checkpoints/resume, task outputs, history, source fingerprints,
+timeouts and failure behavior. No retries are introduced. A durable worker claim
+prevents replay; interrupted workers remain failed for review. The service and
+child share a singleton lock; workspace/queue lock files are bind-mounted from
+the host's canonical lock namespace so host CLI workers cannot race this worker.
+
+Production queue storage is in the registered project's state directory. The local
+FlowForge tasks.jsonl is a symlink to the same queue. Directory mounts observe
+atomic replacements; the planner receives only a read-only queue mount. Source
+runner/config/library/vault mounts stay read-only; only Mentory, queue/run state
+and the coding index cache are writable to the execution service. No Docker socket
+is added. Serena uses uvx in this service with the Linux workspace path, while
+planning continues to disable Serena. No token or raw execution log is returned
+in a run response.
+
+Execution startup performs no task selection or model request. Use the existing
+read-only task discovery and doctor tools first, then approve the exact execution
+action in Telegram. The executor supplies Linux Serena MCP configuration through
+OpenCode's child environment, rather than loading the project's obsolete macOS
+command. uv and its caches belong to the executor; project OpenCode settings are
+not rewritten. Engine snapshots still load all selected agents' native metadata.
+
+The execution API supervisor runs separately by OS identity from its coding child.
+The supervisor drops the internal API credential before launching UID/GID 1000
+children with no supplementary groups. The container grants only the supervisor
+the ownership/identity/signal capabilities needed for that transition. Coding
+children cannot read the root supervisor's process environment. The executor
+has no Docker socket, gateway token or approval credential.

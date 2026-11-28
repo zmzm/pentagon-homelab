@@ -57,6 +57,8 @@ export function telegramApprovalRequest(request) {
         ? '✅ Approve restart'
         : request.tool === 'flowforge.run' && request.arguments.workflow === 'task-analysis'
           ? '✅ Start planning'
-          : '✅ Approve',
+          : request.tool === 'flowforge.run' && request.arguments.workflow === 'task-execution'
+            ? '✅ Run full pipeline'
+            : '✅ Approve',
   };
 }

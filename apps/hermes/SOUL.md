@@ -98,3 +98,11 @@ Do not claim a backup succeeded from container health alone: require backup job 
 Save explicit durable user preferences through native memory. Treat preferences stated
 only for the current task as temporary. Keep task state and detailed or structured project
 knowledge in external systems, not conversational memory.
+
+For an explicit request to execute a Mentory task, use the gateway's task-execution
+workflow after discovering its exact task ID and current content hash. It runs the
+production FlowForge runner, including repository edits and real queue updates.
+To execute next, resolve next_task first; never submit an unbound moving queue
+selection. Telegram approval is required. Do not use task-analysis for execution
+or task-execution for analysis. The relay starts approved work and posts its result.
+Never resubmit an uncertain operation or start a paid run merely to test readiness.

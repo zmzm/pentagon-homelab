@@ -39,6 +39,19 @@ export function createGateway({ env, policy, execute = executor(env, policy), st
       'INVALID_INSPECTION_AUTH_CONFIG',
     );
   }
+  if (env.FLOWFORGE_EXECUTION_URL) {
+    check(
+      env.FLOWFORGE_EXECUTION_TOKEN?.length >= 32 &&
+        ![
+          env.GATEWAY_TOKEN,
+          env.APPROVER_TOKEN,
+          env.BROKER_TOKEN,
+          env.FLOWFORGE_TOKEN,
+          env.FLOWFORGE_INSPECT_TOKEN,
+        ].includes(env.FLOWFORGE_EXECUTION_TOKEN),
+      'INVALID_EXECUTION_AUTH_CONFIG',
+    );
+  }
   mkdirSync(`${state}/approvals`, { recursive: true, mode: 0o700 });
   const secrets = Object.entries(env)
     .filter(([k]) => /TOKEN|KEY|PASSWORD|SECRET/.test(k))
@@ -357,7 +370,10 @@ export function createGateway({ env, policy, execute = executor(env, policy), st
       } else if (req.method === 'GET' && path === '/flowforge/tasks') {
         tool = 'flowforge.listTasks';
         args = {};
-      } else if (req.method === 'GET' && /^\/flowforge\/runs\/[0-9a-f-]{36}$/.test(path)) {
+      } else if (
+        req.method === 'GET' &&
+        /^\/flowforge\/runs\/(?:execution-)?[0-9a-f-]{36}$/.test(path)
+      ) {
         tool = 'flowforge.getRun';
         args = { run_id: path.split('/').at(-1) };
       } else if (req.method === 'GET' && path === '/flowforge/workflows') {

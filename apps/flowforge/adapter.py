@@ -17,7 +17,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PROJECT = Path('/source/project')
-QUEUE = Path('/source/tasks.jsonl')
+QUEUE = Path(os.environ.get('FLOWFORGE_QUEUE', '/source/tasks.jsonl'))
 STEPS = Path('/source/steps.json')
 RUNNER_DIR = Path('/source/flowforge')
 PLANNING_AGENTS = Path('/source/planning-agents')

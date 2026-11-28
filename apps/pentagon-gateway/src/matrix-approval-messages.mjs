@@ -110,6 +110,14 @@ export function requestSummary(request) {
         'This uses the configured model and may incur usage costs. Only concept and grounded planning steps run; the source repository stays read-only. I will post the available plans here.',
     };
   }
+  if (request.tool === 'flowforge.run' && args.workflow === 'task-execution') {
+    return {
+      title: `🔐 Execute ${args.input.task_id}?`,
+      request: 'May I run the full FlowForge pipeline for this task?',
+      effect:
+        'This runs the production runner for one exact task, including execution. It can change the Mentory repository and real task queue and incurs configured model usage. Failed tasks use the runner’s checkpoint resume behavior. I will report the execution outcome here.',
+    };
+  }
   if (request.tool === 'ui-test.noop') {
     return {
       title: '🔐 Try the approval controls?',
@@ -129,7 +137,7 @@ export function requestSummary(request) {
 const fieldLabels = {
   service: 'Service',
   workflow: 'Workflow',
-  input: 'Planning input',
+  input: 'Task input',
   project: 'Project',
   task_id: 'Task',
   task_sha256: 'Task content hash',
@@ -254,6 +262,27 @@ export function compactApprovalResult(id, record) {
 // Only the authenticated gateway response enters this snapshot. In particular, there
 // is no FlowForge filesystem access or second model call in the delivery path.
 export function workflowDelivery(run, compact = false) {
+  if (run.workflow === 'task-execution') {
+    const task = label(run.task_id);
+    const runId = label(run.run_id);
+    const error = /^[A-Z][A-Z0-9_]{0,79}$/.test(run.error)
+      ? run.error
+      : 'EXECUTION_PIPELINE_FAILED';
+    const title =
+      run.status === 'DONE' ? 'FlowForge execution completed' : 'FlowForge execution failed';
+    const detail = `Task: ${task}\nRun: ${runId}\nOutcome: ${run.status === 'DONE' ? 'DONE' : 'FAILED'}\nCompleted: ${Number.isInteger(run.completed) ? run.completed : 0}\nFailed: ${Number.isInteger(run.failed) ? run.failed : 0}`;
+    const body = title + '\n' + detail + (run.status === 'DONE' ? '' : '\nError: ' + error);
+    return {
+      workflow: 'task-execution',
+      task,
+      runId,
+      outcome: run.status,
+      status: 'pending',
+      notice: { body },
+      files: [],
+    };
+  }
+
   const files =
     run.status === 'DONE'
       ? planNames

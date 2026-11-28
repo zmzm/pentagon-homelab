@@ -58,6 +58,8 @@ services:
       FLOWFORGE_INSPECT_URL: http://flowforge-inspect:8083
       FLOWFORGE_INSPECT_TOKEN: ${FLOWFORGE_INSPECT_TOKEN:?set an independent read-only inspection token}
       FLOWFORGE_TOKEN: ${FLOWFORGE_TOKEN:-}
+      FLOWFORGE_EXECUTION_URL: http://flowforge-execute:8084
+      FLOWFORGE_EXECUTION_TOKEN: ${FLOWFORGE_EXECUTION_TOKEN:?set an independent execution token}
       KNOWLEDGE_CLI: /knowledge-router/dist/cli.js
     volumes:
       - ../pentagon-gateway/policy.json:/config/policy.json:ro
@@ -88,6 +90,7 @@ services:
     environment:
       FLOWFORGE_TOKEN: ${FLOWFORGE_TOKEN:?set FLOWFORGE_TOKEN}
       FLOWFORGE_SOURCE_PROJECT: ${MENTORY_PROJECT_PATH:-/home/pentagon-admin/Projects/mentory}
+      FLOWFORGE_QUEUE: /source/queue/tasks.jsonl
       FLOWFORGE_SOURCE_AGENT_LIBRARY: ${FLOWFORGE_AGENT_LIBRARY_PATH:-/home/pentagon-admin/.config/flowforge/library}
       GLM_API_KEY: ${GLM_API_KEY:?set GLM_API_KEY}
       HOME: /state/home
@@ -110,7 +113,7 @@ services:
       - ${FLOWFORGE_AGENT_LIBRARY_PATH:-/home/pentagon-admin/.config/flowforge/library}/paths.json:/source/planning-paths.json:ro
       - ${FLOWFORGE_AGENT_LIBRARY_PATH:-/home/pentagon-admin/.config/flowforge/library}/agents/concept-plan.md:/source/planning-agents/concept-plan.md:ro
       - ${FLOWFORGE_AGENT_LIBRARY_PATH:-/home/pentagon-admin/.config/flowforge/library}/agents/grounded-hard.md:/source/planning-agents/grounded-hard.md:ro
-      - ${FLOWFORGE_PATH:-/home/pentagon-admin/Projects/flow-forge}/tasks.jsonl:/source/tasks.jsonl:ro
+      - ${FLOWFORGE_STATE_PATH:-/home/pentagon-admin/.local/state/flowforge}/mentory:/source/queue:ro
       - ${FLOWFORGE_PATH:-/home/pentagon-admin/Projects/flow-forge}/steps.json:/source/steps.json:ro
       - ${OPENCODE_BINARY:?set OPENCODE_BINARY to an absolute path to the host executable}:/usr/local/bin/opencode:ro
       # Preserve container paths used by the planning agents and their permission rules.
@@ -119,6 +122,53 @@ services:
     tmpfs: ["/tmp:size=128m,mode=1777"]
     networks: [upstream, egress]
     mem_limit: 2g
+    cpus: 2
+  flowforge-execute:
+    build:
+      context: ../flowforge
+      dockerfile: Dockerfile.execution
+    restart: unless-stopped
+    init: true
+    # API credential stays in the root supervisor; engine/model children run as UID 1000.
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, CHOWN, KILL, DAC_OVERRIDE]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 30s
+    environment:
+      FLOWFORGE_EXECUTION_TOKEN: ${FLOWFORGE_EXECUTION_TOKEN:?set an independent execution token}
+      FLOWFORGE_RUNNER_DIR: /runner
+      FLOWFORGE_EXECUTION_SERENA: "true"
+      KNOWLEDGE_NODE: /usr/local/bin/node
+      FLOWFORGE_CONFIG_DIR: ${FLOWFORGE_CONFIG_PATH:-/home/pentagon-admin/.config/flowforge}
+      FLOWFORGE_STATE_DIR: ${FLOWFORGE_STATE_PATH:-/home/pentagon-admin/.local/state/flowforge}
+      GLM_API_KEY: ${GLM_API_KEY:?set GLM_API_KEY}
+      HOME: /state/home
+      XDG_CONFIG_HOME: /state/home/.config
+      XDG_DATA_HOME: /state/home/.local/share
+      XDG_CACHE_HOME: /state/home/.cache
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ../../data/flowforge-execute:/state
+      - ${FLOWFORGE_PATH:-/home/pentagon-admin/Projects/flow-forge}:/runner:ro
+      - /dev/null:/runner/.env:ro
+      - ${MENTORY_PROJECT_PATH:-/home/pentagon-admin/Projects/mentory}:${MENTORY_PROJECT_PATH:-/home/pentagon-admin/Projects/mentory}
+      - ${FLOWFORGE_STATE_PATH:-/home/pentagon-admin/.local/state/flowforge}/mentory:${FLOWFORGE_STATE_PATH:-/home/pentagon-admin/.local/state/flowforge}/mentory
+      - ${FLOWFORGE_STATE_PATH:-/home/pentagon-admin/.local/state/flowforge}/knowledge:${FLOWFORGE_STATE_PATH:-/home/pentagon-admin/.local/state/flowforge}/knowledge
+      - ${FLOWFORGE_PATH:-/home/pentagon-admin/Projects/flow-forge}/runs:${FLOWFORGE_PATH:-/home/pentagon-admin/Projects/flow-forge}/runs
+      - ${FLOWFORGE_PATH:-/home/pentagon-admin/Projects/flow-forge}/steps.json:${FLOWFORGE_PATH:-/home/pentagon-admin/Projects/flow-forge}/steps.json:ro
+      - ${FLOWFORGE_CONFIG_PATH:-/home/pentagon-admin/.config/flowforge}/projects:${FLOWFORGE_CONFIG_PATH:-/home/pentagon-admin/.config/flowforge}/projects:ro
+      - ${FLOWFORGE_CONFIG_PATH:-/home/pentagon-admin/.config/flowforge}/workflows:${FLOWFORGE_CONFIG_PATH:-/home/pentagon-admin/.config/flowforge}/workflows:ro
+      - ${FLOWFORGE_AGENT_LIBRARY_PATH:-/home/pentagon-admin/.config/flowforge/library}:${FLOWFORGE_AGENT_LIBRARY_PATH:-/home/pentagon-admin/.config/flowforge/library}:ro
+      - ${FLOWFORGE_DEFAULTS_FILE:-../flowforge/inspection-defaults.json}:${FLOWFORGE_CONFIG_PATH:-/home/pentagon-admin/.config/flowforge}/config.json:ro
+      - ${KNOWLEDGE_ROUTER_PATH:-/home/pentagon-admin/Projects/knowledge-router}:${KNOWLEDGE_ROUTER_PATH:-/home/pentagon-admin/Projects/knowledge-router}:ro
+      - ${CODING_VAULT_PATH:-/home/pentagon-admin/Projects/obsidian-vaults/coding}:${CODING_VAULT_PATH:-/home/pentagon-admin/Projects/obsidian-vaults/coding}:ro
+      - ${OPENCODE_BINARY:?set native OpenCode binary}:${OPENCODE_BINARY:?set native OpenCode binary}:ro
+      - /tmp/flowforge-locks-1000:/tmp/flowforge-locks-1000
+    tmpfs: ["/tmp:size=256m,mode=1777"]
+    networks: [upstream, egress]
+    mem_limit: 3g
     cpus: 2
   telegram-approvals:
     build: ../pentagon-gateway

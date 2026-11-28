@@ -17,7 +17,9 @@
   alone handles Docker for this stack. The
   [Matrix relay](apps/pentagon-gateway/src/matrix-approvals.mjs) verifies approval
   events and delivers results. The [FlowForge adapter](apps/flowforge/adapter.py)
-  delegates planning to the existing runner. Knowledge Router owns retrieval;
+  delegates planning to the existing runner. Its separate execution.py service
+  runs explicitly approved production tasks; keep its writable mounts and token
+  separate from the planner and inspector. Knowledge Router owns retrieval;
   the gateway's `*-vault.mjs` modules select sources and map citations.
 
 | Task | Guide section |

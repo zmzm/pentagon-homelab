@@ -92,7 +92,7 @@ export function operation(tool, args, policy) {
   }
   if (tool === 'flowforge.getRun') {
     object(args, ['run_id']);
-    check(typeof args.run_id === 'string' && /^[0-9a-f-]{36}$/.test(args.run_id));
+    check(typeof args.run_id === 'string' && /^(?:execution-)?[0-9a-f-]{36}$/.test(args.run_id));
     return 'READ';
   }
   if (tool === 'flowforge.run') {
@@ -115,6 +115,22 @@ export function operation(tool, args, policy) {
       if (args.input.context !== undefined) {
         check(typeof args.input.context === 'string' && args.input.context.length <= 5000);
       }
+    }
+    if (args.workflow === 'task-execution') {
+      object(args.input, ['project', 'task_id', 'task_sha256']);
+      check(
+        args.input.project === 'mentory' &&
+          typeof args.input.task_id === 'string' &&
+          /^[a-zA-Z0-9_-]{1,100}$/.test(args.input.task_id),
+      );
+      check(
+        typeof args.input.task_sha256 === 'string' && /^[a-f0-9]{64}$/.test(args.input.task_sha256),
+      );
+      check(
+        policy.workflows[args.workflow].permission === 'CONFIRM',
+        'EXECUTION_REQUIRES_APPROVAL',
+        403,
+      );
     }
     return policy.workflows[args.workflow].permission;
   }
@@ -244,13 +260,29 @@ export function executor(env, policy) {
       };
     }
     if (['flowforge.listTasks', 'flowforge.getRun'].includes(tool)) {
-      check(env.FLOWFORGE_URL && env.FLOWFORGE_TOKEN, 'FLOWFORGE_NOT_CONFIGURED', 503);
       const route = tool === 'flowforge.listTasks' ? '/tasks' : `/runs/${args.run_id}`;
+      if (tool === 'flowforge.getRun' && args.run_id.startsWith('execution-')) {
+        check(
+          env.FLOWFORGE_EXECUTION_URL && env.FLOWFORGE_EXECUTION_TOKEN,
+          'EXECUTION_NOT_CONFIGURED',
+          503,
+        );
+        return remote(
+          env.FLOWFORGE_EXECUTION_URL + route,
+          env.FLOWFORGE_EXECUTION_TOKEN,
+          undefined,
+          'GET',
+        );
+      }
+      check(env.FLOWFORGE_URL && env.FLOWFORGE_TOKEN, 'FLOWFORGE_NOT_CONFIGURED', 503);
       return remote(env.FLOWFORGE_URL + route, env.FLOWFORGE_TOKEN, undefined, 'GET');
     }
     if (tool === 'flowforge.run') {
-      check(env.FLOWFORGE_URL && env.FLOWFORGE_TOKEN, 'FLOWFORGE_NOT_CONFIGURED', 503);
-      const result = await remote(env.FLOWFORGE_URL + '/run', env.FLOWFORGE_TOKEN, args);
+      const execution = args.workflow === 'task-execution';
+      const url = execution ? env.FLOWFORGE_EXECUTION_URL : env.FLOWFORGE_URL;
+      const token = execution ? env.FLOWFORGE_EXECUTION_TOKEN : env.FLOWFORGE_TOKEN;
+      check(url && token, execution ? 'EXECUTION_NOT_CONFIGURED' : 'FLOWFORGE_NOT_CONFIGURED', 503);
+      const result = await remote(url + '/run', token, args);
       check(result.success === true, 'WORKFLOW_FAILED', 502);
       return result;
     }

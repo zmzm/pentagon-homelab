@@ -329,3 +329,28 @@ test('compact planning notices retain identifiers, outcome and filenames without
   assert.ok(failed.notice.body.includes('PLANNING_PIPELINE_FAILED'));
   assert.ok(!failed.notice.formatted_body.includes('secret'));
 });
+
+test('execution outcomes are distinct from planning attachments', () => {
+  const delivery = workflowDelivery({
+    workflow: 'task-execution',
+    task_id: 'f11-d1',
+    run_id: 'execution-test',
+    status: 'DONE',
+    completed: 1,
+    failed: 0,
+  });
+  assert.equal(delivery.workflow, 'task-execution');
+  assert.deepEqual(delivery.files, []);
+  assert.match(delivery.notice.body, /execution completed/);
+  assert.match(delivery.notice.body, /Completed: 1/);
+  const failed = workflowDelivery({
+    workflow: 'task-execution',
+    task_id: 'f11-d1',
+    run_id: 'execution-test',
+    status: 'FAILED',
+    completed: 0,
+    failed: 1,
+    error: 'EXECUTION_PIPELINE_FAILED',
+  });
+  assert.match(failed.notice.body, /execution failed/);
+});

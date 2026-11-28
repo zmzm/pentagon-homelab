@@ -808,3 +808,111 @@ test('model sees a relay rejection without resubmitting the action', async (t) =
   assert.equal(result.approved, false);
   assert.equal(result.outcome, undefined);
 });
+
+test('production execution requires exact task/hash and confirmation policy', () => {
+  const configured = { ...policy, workflows: { 'task-execution': { permission: 'CONFIRM' } } };
+  const input = { project: 'mentory', task_id: 'f11-d1', task_sha256: 'a'.repeat(64) };
+  assert.equal(
+    operation('flowforge.run', { workflow: 'task-execution', input }, configured),
+    'CONFIRM',
+  );
+  for (const invalid of [
+    { ...input, project: 'other' },
+    { ...input, task_sha256: 'invalid' },
+    { ...input, context: 'not accepted' },
+    { ...input, command: 'anything' },
+    { ...input, max_tasks: 100 },
+  ]) {
+    assert.throws(() =>
+      operation('flowforge.run', { workflow: 'task-execution', input: invalid }, configured),
+    );
+  }
+  assert.throws(() =>
+    operation(
+      'flowforge.run',
+      { workflow: 'task-execution', input },
+      { ...configured, workflows: { 'task-execution': { permission: 'AUTO_SAFE' } } },
+    ),
+  );
+});
+
+test('full execution consumes one exact approval and supports prefixed run status', async (t) => {
+  const calls = [];
+  const id = 'execution-12345678-1234-1234-1234-123456789abc';
+  const configured = { ...policy, workflows: { 'task-execution': { permission: 'CONFIRM' } } };
+  const { request } = await fixture(
+    t,
+    async (tool, args) => {
+      calls.push({ tool, args });
+      return tool === 'flowforge.run'
+        ? { success: true, run_id: id, workflow: 'task-execution', status: 'RUNNING' }
+        : { run_id: id, workflow: 'task-execution', status: 'DONE', completed: 1, failed: 0 };
+    },
+    configured,
+  );
+  const proposed = await request('/flowforge/run', {
+    method: 'POST',
+    data: {
+      workflow: 'task-execution',
+      input: { project: 'mentory', task_id: 'f11-d1', task_sha256: 'b'.repeat(64) },
+    },
+  });
+  assert.equal(proposed.data.error, 'APPROVAL_REQUIRED');
+  assert.equal(calls.length, 0);
+  const approval = proposed.data.approvalId;
+  await request(`/approvals/${approval}`, {
+    admin: true,
+    method: 'POST',
+    data: { approve: true, operator: 'test-only' },
+  });
+  const started = await request(`/approvals/${approval}/execute`, {
+    admin: true,
+    method: 'POST',
+    data: {},
+  });
+  assert.equal(started.data.data.run_id, id);
+  assert.equal(
+    (await request(`/approvals/${approval}/execute`, { admin: true, method: 'POST', data: {} }))
+      .status,
+    403,
+  );
+  assert.equal(
+    (await request(`/approvals/${approval}/workflow`, { admin: true })).data.data.status,
+    'DONE',
+  );
+  assert.equal((await request(`/flowforge/runs/${id}`)).data.data.status, 'DONE');
+  assert.equal(calls.filter((c) => c.tool === 'flowforge.run').length, 1);
+});
+
+test('execution dispatch uses its independent internal service and token', async (t) => {
+  const received = [];
+  const server = http.createServer((req, res) => {
+    received.push({ path: req.url, token: req.headers.authorization });
+    res.setHeader('content-type', 'application/json');
+    res.end(
+      JSON.stringify({ success: true, run_id: 'execution-12345678-1234-1234-1234-123456789abc' }),
+    );
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const execute = executor(
+    {
+      FLOWFORGE_EXECUTION_URL: `http://127.0.0.1:${server.address().port}`,
+      FLOWFORGE_EXECUTION_TOKEN: 'execution-token',
+    },
+    policy,
+  );
+  await execute('flowforge.run', {
+    workflow: 'task-execution',
+    input: { project: 'mentory', task_id: 'one', task_sha256: 'a'.repeat(64) },
+  });
+  await execute('flowforge.getRun', { run_id: 'execution-12345678-1234-1234-1234-123456789abc' });
+  assert.deepEqual(
+    received.map((x) => x.token),
+    ['Bearer execution-token', 'Bearer execution-token'],
+  );
+  assert.deepEqual(
+    received.map((x) => x.path),
+    ['/run', '/runs/execution-12345678-1234-1234-1234-123456789abc'],
+  );
+});

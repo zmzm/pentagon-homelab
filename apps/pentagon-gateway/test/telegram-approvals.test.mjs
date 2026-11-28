@@ -466,3 +466,23 @@ test('real gateway HTTP and Telegram transport preserve the stored session, audi
   assert.ok(audit.includes('"telegramUpdateId":"4"'));
   assert.ok(audit.includes('"sessionId":"retained-session"'));
 });
+
+test('execution completion sends a terminal notice without requiring planning documents', async () => {
+  const f = fixture();
+  f.relay.gateway = async () => ({
+    data: {
+      workflow: 'task-execution',
+      status: 'DONE',
+      task_id: 'f11-d1',
+      run_id: 'execution-12345678-1234-1234-1234-123456789abc',
+      completed: 1,
+      failed: 0,
+    },
+  });
+  f.state.prompts[id] = { ...prompt, finished: true, workflowPending: true };
+  await f.relay.workflowResult(id, f.state.prompts[id]);
+  assert.equal(f.sends.filter((s) => s.method === 'sendDocument').length, 0);
+  assert.equal(f.state.prompts[id].workflowDelivery.status, 'delivered');
+  assert.equal(f.state.prompts[id].workflowPending, false);
+  assert.ok(f.sends.some((s) => s.payload.text.includes('execution completed')));
+});

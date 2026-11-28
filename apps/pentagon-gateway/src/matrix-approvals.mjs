@@ -254,7 +254,7 @@ export class ApprovalRelay {
     }
     const delivery = prompt.workflowDelivery;
     await this.workflowNotice(id, 'workflow-completion', delivery.notice);
-    if (delivery.outcome === 'FAILED') {
+    if (delivery.outcome === 'FAILED' || delivery.workflow === 'task-execution') {
       delivery.status = 'delivered';
       prompt.workflowPending = false;
       this.save(this.state);
