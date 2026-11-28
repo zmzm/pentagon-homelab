@@ -822,6 +822,7 @@ test('production execution requires exact task/hash and confirmation policy', ()
     { ...input, context: 'not accepted' },
     { ...input, command: 'anything' },
     { ...input, max_tasks: 100 },
+    ...[null, 0, 1, 'true', 'false', [], {}].map((fresh_session) => ({ ...input, fresh_session })),
   ]) {
     assert.throws(() =>
       operation('flowforge.run', { workflow: 'task-execution', input: invalid }, configured),
@@ -884,10 +885,101 @@ test('full execution consumes one exact approval and supports prefixed run statu
   assert.equal(calls.filter((c) => c.tool === 'flowforge.run').length, 1);
 });
 
+test('fresh execution approval binds every argument and session, expires, and cannot replay', async (t) => {
+  const calls = [];
+  const configured = { ...policy, workflows: { 'task-execution': { permission: 'CONFIRM' } } };
+  const { request, state } = await fixture(
+    t,
+    async (_tool, args) => {
+      calls.push(args);
+      return {
+        success: true,
+        run_id: 'execution-12345678-1234-1234-1234-123456789abc',
+        status: 'RUNNING',
+      };
+    },
+    configured,
+  );
+  const data = {
+    workflow: 'task-execution',
+    input: {
+      project: 'mentory',
+      task_id: 'failed-fixture',
+      task_sha256: 'a'.repeat(64),
+      fresh_session: true,
+    },
+  };
+  const proposed = await request('/flowforge/run', { method: 'POST', data });
+  assert.equal(proposed.data.error, 'APPROVAL_REQUIRED');
+  const approval = proposed.data.approvalId;
+  assert.equal(calls.length, 0);
+  assert.equal(
+    (
+      await request('/flowforge/run', {
+        method: 'POST',
+        data,
+        approval: '00000000-0000-0000-0000-000000000000',
+      })
+    ).status,
+    404,
+  );
+  assert.equal((await request('/flowforge/run', { method: 'POST', data, approval })).status, 403);
+  await request(`/approvals/${approval}`, {
+    admin: true,
+    method: 'POST',
+    data: { approve: true, operator: 'fixture' },
+  });
+  for (const changed of [
+    { ...data, input: { ...data.input, fresh_session: false } },
+    { ...data, input: { ...data.input, task_id: 'another' } },
+    { ...data, input: { ...data.input, task_sha256: 'b'.repeat(64) } },
+  ]) {
+    const response = await request('/flowforge/run', { method: 'POST', data: changed, approval });
+    assert.equal(response.status, 403);
+    assert.equal(response.data.error, 'INVALID_APPROVAL');
+  }
+  assert.equal(
+    (
+      await request('/flowforge/run', {
+        method: 'POST',
+        data,
+        approval,
+        headers: { 'x-session-id': 'different-session' },
+      })
+    ).status,
+    403,
+  );
+  assert.equal(calls.length, 0);
+  const path = `${state}/approvals/${approval}.json`;
+  const stored = JSON.parse(readFileSync(path));
+  assert.deepEqual(stored.arguments, data);
+  writeFileSync(path, JSON.stringify({ ...stored, expiresAt: 0 }));
+  assert.equal((await request('/flowforge/run', { method: 'POST', data, approval })).status, 403);
+  writeFileSync(path, JSON.stringify(stored));
+  const accepted = await request(`/approvals/${approval}/execute`, {
+    admin: true,
+    method: 'POST',
+    data: {},
+  });
+  assert.equal(accepted.data.data.status, 'RUNNING');
+  assert.deepEqual(calls, [data]);
+  assert.equal((await request('/flowforge/run', { method: 'POST', data, approval })).status, 403);
+  assert.equal(
+    (await request(`/approvals/${approval}/execute`, { admin: true, method: 'POST', data: {} }))
+      .status,
+    403,
+  );
+  assert.equal(calls.length, 1);
+});
+
 test('execution dispatch uses its independent internal service and token', async (t) => {
   const received = [];
-  const server = http.createServer((req, res) => {
-    received.push({ path: req.url, token: req.headers.authorization });
+  const server = http.createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) {
+      body += chunk;
+    }
+    received.push({ path: req.url, token: req.headers.authorization, body });
     res.setHeader('content-type', 'application/json');
     res.end(
       JSON.stringify({ success: true, run_id: 'execution-12345678-1234-1234-1234-123456789abc' }),
@@ -904,7 +996,7 @@ test('execution dispatch uses its independent internal service and token', async
   );
   await execute('flowforge.run', {
     workflow: 'task-execution',
-    input: { project: 'mentory', task_id: 'one', task_sha256: 'a'.repeat(64) },
+    input: { project: 'mentory', task_id: 'one', task_sha256: 'a'.repeat(64), fresh_session: true },
   });
   await execute('flowforge.getRun', { run_id: 'execution-12345678-1234-1234-1234-123456789abc' });
   assert.deepEqual(
@@ -915,4 +1007,5 @@ test('execution dispatch uses its independent internal service and token', async
     received.map((x) => x.path),
     ['/run', '/runs/execution-12345678-1234-1234-1234-123456789abc'],
   );
+  assert.equal(JSON.parse(received[0].body).input.fresh_session, true);
 });

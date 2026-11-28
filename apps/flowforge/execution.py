@@ -8,6 +8,7 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import hmac
+import inspect
 import json
 import os
 from pathlib import Path
@@ -17,7 +18,10 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import uuid
+from collections import deque
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.environ.get('FLOWFORGE_RUNNER_DIR', '/runner'))
@@ -30,6 +34,8 @@ RUN_ID = re.compile(r'execution-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
 IDENTIFIER = re.compile(r'[A-Za-z0-9_-]{1,100}')
 STATE = Path(os.environ.get('FLOWFORGE_EXECUTION_STATE', '/state'))
 SHUTDOWN_GRACE_SECONDS = 15
+# Process diagnostics only. The persisted record remains authoritative.
+EXIT_OK, EXIT_FAILED, EXIT_EXCEPTION = 0, 1, 2
 
 
 class Failure(Exception):
@@ -46,10 +52,12 @@ def validate_request(payload: object) -> dict:
     require(isinstance(payload, dict) and set(payload) == {'workflow', 'input'})
     require(payload['workflow'] == 'task-execution', 'WORKFLOW_NOT_ALLOWED', 403)
     data = payload['input']
-    require(isinstance(data, dict) and set(data) == {'project', 'task_id', 'task_sha256'})
+    require(isinstance(data, dict) and {'project', 'task_id', 'task_sha256'} <= set(data)
+            <= {'project', 'task_id', 'task_sha256', 'fresh_session'})
     require(data['project'] == 'mentory', 'PROJECT_NOT_ALLOWED', 403)
     require(isinstance(data['task_id'], str) and IDENTIFIER.fullmatch(data['task_id']))
     require(isinstance(data['task_sha256'], str) and re.fullmatch('[0-9a-f]{64}', data['task_sha256']))
+    require('fresh_session' not in data or type(data['fresh_session']) is bool)
     return data
 
 
@@ -64,7 +72,8 @@ def checked_task(context, data: dict) -> dict:
     require(task.get('status') in ('todo', 'failed'), 'TASK_NOT_EXECUTABLE', 409)
     require(hashlib.sha256(source.read_bytes()).hexdigest() == data['task_sha256'],
             'TASK_CHANGED_REVIEW_AGAIN', 409)
-    require(task.get('status') in ('todo', 'failed'), 'TASK_NOT_EXECUTABLE', 409)
+    require(not data.get('fresh_session') or task.get('status') == 'failed',
+            'FRESH_SESSION_REQUIRES_FAILED_TASK', 409)
     return task
 
 
@@ -76,8 +85,68 @@ def load_record(path: Path) -> dict:
             value.get('workflow') == 'task-execution' and value.get('project') == 'mentory',
             'INVALID_EXECUTION_STATE', 503)
     validate_request({'workflow': value['workflow'], 'input': {
-        key: value.get(key) for key in ('project', 'task_id', 'task_sha256')}})
+        key: value[key] for key in ('project', 'task_id', 'task_sha256', 'fresh_session') if key in value}})
     return value
+
+
+def supports_fresh_session() -> bool:
+    parameter = inspect.signature(Execution.run_task).parameters.get('fresh_session')
+    return parameter is not None and parameter.kind in (
+        inspect.Parameter.KEYWORD_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+
+
+def log_exception(error: Exception) -> None:
+    """No exception text, source lines, locals, request values, or absolute paths."""
+    frames = traceback.extract_tb(error.__traceback__)[-12:]
+    locations = [{'file': Path(frame.filename).name, 'function': frame.name, 'line': frame.lineno}
+                 for frame in frames]
+    print(json.dumps({'event': 'execution_worker_exception', 'type': type(error).__name__,
+                      'frames': locations}), file=sys.stderr, flush=True)
+
+
+class Diagnostics:
+    """Project only structured evidence; tool failures never determine terminal outcome."""
+    def __init__(self, steps):
+        self.stages = {step['label']: step['id'] for step in steps
+                       if IDENTIFIER.fullmatch(step['id'])}
+        self.categories = deque(maxlen=5)
+        self.attempt = None
+        self.session = None
+        self.unexpected = False
+
+    def observe(self, event):
+        from flowforge_opencode import tool_failure_from_event
+        kind = event.get('kind')
+        if kind == 'run_start':
+            self.attempt = self.identifier(event.get('attempt_id'), r'[A-Za-z0-9_-]{1,200}')
+        if kind in ('session', 'run_done'):
+            self.session = self.identifier(event.get('session_id'), r'ses[_-][A-Za-z0-9_-]{1,96}')
+        if kind == 'opencode_event' and isinstance(event.get('event'), dict):
+            failure = tool_failure_from_event(event['event'], None)
+            if failure and failure['category'] in ('permission_denied', 'tool_error'):
+                self.categories.append(failure['category'])
+
+    @staticmethod
+    def identifier(value, pattern):
+        return value if isinstance(value, str) and re.fullmatch(pattern, value) else None
+
+    def snapshot(self, result=None):
+        value = {'recent_tool_failure_categories': list(self.categories)}
+        attempt = self.identifier(getattr(result, 'attempt_id', None), r'[A-Za-z0-9_-]{1,200}') or self.attempt
+        session = self.identifier(getattr(result, 'session_id', None), r'ses[_-][A-Za-z0-9_-]{1,96}') or self.session
+        if attempt:
+            value['attempt_id'] = attempt
+        if session:
+            value['session_id'] = session
+        if result is not None and not result.ok:
+            stage = self.stages.get(result.stage)
+            if stage:
+                value['failed_stage'] = stage
+            # The engine has no typed terminal cause. Do not guess from error text
+            # or attribute a terminal failure to preceding recoverable tool errors.
+            value.update(terminal_category='pipeline_failed',
+                         summary='The engine reported task failure; review the attempt before retrying.')
+        return value
 
 
 def configure_native(context) -> None:
@@ -99,7 +168,7 @@ def save_record(path: Path, value: dict) -> None:
         os.chown(path, 1000, 1000)
 
 
-def run_record(path: Path) -> None:
+def run_record(path: Path) -> int:
     """Execute through the same batch, execution lease and engine as the CLI."""
     import headless_runner as hr
     from notifications import build_notifier
@@ -114,15 +183,39 @@ def run_record(path: Path) -> None:
     os.environ.pop('FLOWFORGE_EXECUTION_TOKEN', None)
     lease = None
     old_handler = None
+    diagnostics = None
+    unexpected = False
     try:
         context = resolve_context(record['project'])
+        require(not record.get('fresh_session') or supports_fresh_session(),
+                'FRESH_SESSION_UNSUPPORTED', 503)
         configure_native(context)
         lease = Execution.open(context)
         require(lease is not None, 'WORKFLOW_BUSY', 409)
         # Reject changed inputs before recovery or any queue mutation.
-        checked_task(context, record)
+        task = checked_task(context, record)
         report = preflight(context, record['task_id'], comprehensive=False)
         require(report['ok'], 'EXECUTION_PREFLIGHT_FAILED', 409)
+        diagnostics = Diagnostics(context.steps(task))
+        def run_task(task_id, callback):
+            def observe(event):
+                diagnostics.observe(event)
+                # The batch tracker logs error text. Give it only a fixed message;
+                # raw provider/tool payloads remain inside the engine boundary.
+                if event.get('kind') == 'error':
+                    callback({'kind': 'error', 'text': 'Execution pipeline reported an error'})
+                elif event.get('kind') != 'opencode_event':
+                    callback(event)
+            try:
+                result = lease.run_task(task_id, observe, control,
+                                        **({'fresh_session': True} if record.get('fresh_session') else {}))
+            except Exception as error:
+                diagnostics.unexpected = True
+                log_exception(error)
+                # run_batch catches and logs exceptions; do not hand it the cause.
+                raise Failure('EXECUTION_WORKER_EXCEPTION', 503) from None
+            record['diagnostics'] = diagnostics.snapshot(result)
+            return replace(result, message='Task completed' if result.ok else 'Task failed')
         control = RunControl()
         if threading.current_thread() is threading.main_thread():
             old_handler = signal.signal(signal.SIGTERM, lambda *_: threading.Thread(
@@ -130,23 +223,42 @@ def run_record(path: Path) -> None:
         outcome = hr.run_batch(
             hr.BatchConfig(1, context.stop_on_failure, context.max_runtime),
             build_notifier(context.notification_env), task_id=record['task_id'],
-            run_task=lambda task_id, callback: lease.run_task(task_id, callback, control),
+            run_task=run_task,
             context=context, execution=lease, quiet=True,
         )
         record.update(status='DONE' if outcome.exit_code == 0 and outcome.completed == 1 else 'FAILED',
                       completed=outcome.completed, failed=outcome.failed, reason=outcome.reason,
-                      error=None if outcome.exit_code == 0 else 'EXECUTION_PIPELINE_FAILED')
+                      error=None if outcome.exit_code == 0 and outcome.completed == 1
+                      else 'EXECUTION_PIPELINE_FAILED')
+        unexpected = diagnostics.unexpected
     except Exception as error:
+        unexpected = not isinstance(error, Failure)
+        if unexpected:
+            log_exception(error)
         record.update(status='FAILED', error=error.code if isinstance(error, Failure)
                       else 'EXECUTION_PIPELINE_FAILED')
     finally:
         if lease is not None:
-            lease.close()
+            try:
+                lease.close()
+            except Exception as error:
+                log_exception(error)
+                unexpected = True
+                record.update(status='FAILED', error='EXECUTION_PIPELINE_FAILED')
         if old_handler is not None:
             signal.signal(signal.SIGTERM, old_handler)
+        if record['status'] == 'FAILED':
+            detail = record.setdefault('diagnostics', diagnostics.snapshot() if diagnostics else {})
+            if unexpected:
+                detail.update(terminal_category='worker_exception',
+                              summary='An unexpected worker exception occurred; operator review is required.')
+            elif 'terminal_category' not in detail:
+                detail.update(terminal_category='execution_rejected',
+                              summary='Execution did not complete; review the error code before retrying.')
         record['finished_at'] = time.time()
         with file_transaction(path):
             save_record(path, record)
+    return EXIT_EXCEPTION if unexpected else EXIT_OK if record['status'] == 'DONE' else EXIT_FAILED
 
 
 class ExecutionAPI:
@@ -215,6 +327,8 @@ class ExecutionAPI:
 
     def submit(self, payload: dict) -> dict:
         data = validate_request(payload)
+        require(not data.get('fresh_session') or supports_fresh_session(),
+                'FRESH_SESSION_UNSUPPORTED', 503)
         with self.lock:
             require(not self.closing and not self.lifecycle_failed, 'EXECUTION_SERVICE_FAILED', 503)
             require(not self.children, 'WORKFLOW_BUSY', 409)
@@ -306,7 +420,8 @@ def serve() -> None:
                         'UNAUTHORIZED', 401)
                 if self.command == 'GET' and self.path == '/health':
                     report = preflight(resolve_context('mentory'))
-                    result = {'success': True, 'ready': report['ok'], 'workflow': 'task-execution'}
+                    result = {'success': True, 'ready': report['ok'], 'workflow': 'task-execution',
+                              'supports_fresh_session': supports_fresh_session()}
                 elif self.command == 'GET' and self.path.startswith('/runs/'):
                     result = api.get(self.path.removeprefix('/runs/'))
                 else:
@@ -344,9 +459,19 @@ def serve() -> None:
                 server.server_close()
 
 
+def worker_main(path: Path) -> int:
+    try:
+        return run_record(path)
+    except Exception as error:
+        # Includes claim/persistence failure. Leave absent terminal state to the
+        # existing supervisor reconciliation; never fabricate completion on exit.
+        log_exception(error)
+        return EXIT_EXCEPTION
+
+
 if __name__ == '__main__':
     if len(sys.argv) == 3 and sys.argv[1] == '--worker':
         require(RUN_ID.fullmatch(sys.argv[2]), 'INVALID_RUN_ID')
-        run_record(STATE / (sys.argv[2] + '.json'))
+        sys.exit(worker_main(STATE / (sys.argv[2] + '.json')))
     else:
         serve()

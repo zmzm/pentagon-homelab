@@ -289,3 +289,108 @@ children with no supplementary groups. The container grants only the supervisor
 the ownership/identity/signal capabilities needed for that transition. Coding
 children cannot read the root supervisor's process environment. The executor
 has no Docker socket, gateway token or approval credential.
+
+### Session strategy and execution diagnostics
+
+The existing `task-execution` input additionally accepts `fresh_session`, an
+optional **JSON boolean**. Omitted or `false` keeps the runner's existing session
+behavior. `true` requests `Execution.run_task(..., fresh_session=True)` for one
+explicitly selected **failed** task. Strings, numbers, null and additional
+configuration fields are rejected. Task-analysis rejects this field, including
+false. The service checks failed status both at submission and under the engine
+lease before execution; a changed status/hash is rejected rather than reset.
+The engine retains checkpoint selection and workspace changes. This does not
+reset tasks, change models/permissions, or introduce retries or a recovery workflow.
+
+Example existing tool arguments (the task ID/hash must come from discovery):
+
+```json
+{
+  "workflow": "task-execution",
+  "input": {
+    "project": "mentory",
+    "task_id": "failed-task-id",
+    "task_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "fresh_session": true
+  }
+}
+```
+
+Telegram and historical Matrix approval prompts state the session strategy even
+when the field is omitted. The gateway stores the entire workflow/input and
+compares canonical arguments, tool, original conversation session, APPROVED state
+and expiry before durably consuming the approval. Thus project, task ID, source
+hash, workflow and session strategy are bound together. Modifying the flag after
+approval fails; the trusted relay executes the stored action. Omitted and explicit
+false have equivalent engine behavior but remain distinct approved JSON payloads.
+Old pending approvals with the omitted field remain valid for their original
+payload. Missing approval creates only a pending review, never execution; invalid,
+expired and consumed approvals cannot dispatch. There is no `task-resume` tool.
+
+Submission still returns `success:true`, `status:RUNNING` and a run ID: this means
+accepted, not completed. Read the terminal record using `flowforge_get_run` or
+the relay's normal polling. Schema-version-1 records retain existing fields and
+add optional `fresh_session` and `diagnostics`. Historical records without either
+remain readable. Existing `EXECUTION_PIPELINE_FAILED` remains the pipeline error
+code. Optional diagnostic fields are:
+
+| Field in `diagnostics` | Evidence and bound |
+| --- | --- |
+| `failed_stage` | Failed RunResult stage mapped to the configured step ID, at most 100 identifier characters; absent when unavailable. |
+| `terminal_category` | `pipeline_failed` for an engine failure result, `worker_exception` for an unexpected service/engine exception, or `execution_rejected` for an incomplete/rejected execution. Never derived from preceding tool errors. |
+| `summary` | Fixed service-owned sentence for that category; no engine/provider error text. |
+| `recent_tool_failure_categories` | Last five structured tool failures, each `permission_denied` or `tool_error`. Context only; recoverable errors can appear on DONE records. |
+| `attempt_id` | Current engine result/run_start identifier, at most 200 identifier characters; absent before an attempt starts. |
+| `session_id` | Current engine result/session event ID, restricted to `ses_`/`ses-` plus at most 96 identifier characters; absent when unavailable. |
+
+The engine's current RunResult does **not** supply a typed terminal cause such as
+provider failure, timeout, or invalid completion artifact, nor a sanitized terminal
+summary. Those distinctions remain unavailable through this API. Human error text,
+event ordering, raw logs and tool inputs are not parsed to invent a cause. The
+relay independently bounds/allowlists diagnostic values and uses fixed summaries;
+it never includes raw diagnostic messages or tracebacks in Telegram/Matrix notices.
+
+Unexpected exceptions write a structured `execution_worker_exception` event into
+the private per-run worker log. It includes exception class and the last 12 stack
+locations (file basenames, function names and line numbers), excluding exception
+messages, source lines, locals, environment, credentials and request/tool values.
+Engine exceptions are translated before the batch runner can log their raw text;
+batch error callbacks receive a fixed message. Native engine artifact/log storage
+is still owned by FlowForge and is not exposed through this API.
+
+| Worker exit code | Meaning |
+| --- | --- |
+| `0` | DONE persisted, exactly one task completed successfully. |
+| `1` | FAILED persisted: pipeline failure or an expected execution rejection. |
+| `2` | Unexpected exception, including claim/storage failure. A terminal record is persisted when possible; otherwise reconciliation remains authoritative. |
+
+Terminal publication completes before worker exit. The supervisor waits/reaps
+before reconciliation and preserves terminal records regardless of process code.
+A zero exit without terminal state still becomes interrupted/review-required;
+a non-zero exit cannot overwrite a persisted DONE. Signals may produce OS exit
+codes outside this mapping. Failure to publish a terminal record never authorizes
+replay. The reaper, singleton fencing, shutdown signals and single-active-execution
+rules from `c7523b8` remain in place.
+
+Compatibility/rollout: consumers are the Hermes MCP schema, gateway validator and
+executor, execution service's v1 records, Telegram relay and historical Matrix
+renderer. No migration changes approval claims, native Hermes state, queue/history,
+or retained delivery records. Older service readers do not understand a true flag;
+roll out the execution service before allowing new bridge requests. Do not roll
+back the service while fresh-session RUNNING records exist; retain all claims and
+settle active work first. Existing default request/response fields are unchanged.
+
+The execution service's `/health` now reports `supports_fresh_session`. It also
+rejects true requests with `FRESH_SESSION_UNSUPPORTED` before record creation or
+worker effects if the mounted engine lacks the explicit keyword interface. The
+configured read-only `/runner` mount must contain the updated FlowForge engine and
+its structured tool-failure helper. A read-only signature inspection of the running
+execution container on 2026-11-28 confirmed the required keyword and RunResult
+fields. This establishes interface availability, not live execution acceptance.
+
+Deployment prerequisites: preserve the independent tokens, private networks,
+UID/GID isolation, canonical host execution locks and writable mount allowlists.
+After separate deployment authorization and review of active/pending work, rebuild
+only `flowforge-execute`, gateway and `telegram-approvals`, and reload Hermes for
+its bridge/SOUL. Preserve their state volumes. No production restart, real task,
+Telegram event or paid provider call is part of the regression tests here.

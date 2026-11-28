@@ -354,3 +354,50 @@ test('execution outcomes are distinct from planning attachments', () => {
   });
   assert.match(failed.notice.body, /execution failed/);
 });
+
+test('execution diagnostics are bounded structured context without arbitrary error text', () => {
+  const run = {
+    workflow: 'task-execution',
+    task_id: 'fixture',
+    run_id: 'execution-fixture',
+    status: 'FAILED',
+    error: 'EXECUTION_PIPELINE_FAILED',
+    diagnostics: {
+      failed_stage: 'execution',
+      attempt_id: 'fixture-attempt',
+      session_id: 'ses_fixture',
+      terminal_category: 'pipeline_failed',
+      summary: 'private-token',
+      traceback: 'private-token',
+      recent_tool_failure_categories: ['private-token', ...Array(12).fill('permission_denied')],
+    },
+  };
+  const body = workflowDelivery(run).notice.body;
+  for (const text of [
+    'Failed stage: execution',
+    'Attempt: fixture-attempt',
+    'Session: ses_fixture',
+    'Terminal category: pipeline_failed',
+    'not a terminal cause',
+    'EXECUTION_PIPELINE_FAILED',
+  ]) {
+    assert.ok(body.includes(text));
+  }
+  assert.equal(body.split('permission_denied').length - 1, 5);
+  assert.ok(!body.includes('private-token'));
+  const done = workflowDelivery({ ...run, status: 'DONE' }).notice.body;
+  assert.match(done, /execution completed/);
+  assert.ok(!done.includes('Terminal category'));
+  assert.ok(!done.includes('Failed stage'));
+  assert.match(done, /Recent tool errors/);
+  const malformed = workflowDelivery({
+    ...run,
+    diagnostics: {
+      failed_stage: 'private-token\nsecret',
+      attempt_id: {},
+      session_id: 'secret',
+      terminal_category: 'private-token',
+    },
+  }).notice.body;
+  assert.ok(!malformed.includes('private-token'));
+});

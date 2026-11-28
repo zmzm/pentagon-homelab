@@ -1288,3 +1288,20 @@ uncertain response; the trusted relay executes and posts the outcome.
 workspace/queue mounts. Gateway and relay must be rebuilt for its optional new
 workflow and prefixed run IDs; reload Hermes's MCP bridge/SOUL after deployment.
 Existing approval/state versions and planning requests remain compatible.
+
+For an explicitly requested new OpenCode session on a selected **failed** task,
+the same tool accepts `input.fresh_session=true` (strict JSON boolean). Omit it
+or use false for normal runner session behavior. This keeps checkpoints and
+workspace edits. The session strategy is displayed in Telegram and bound into
+the exact approved arguments; changing it invalidates approval. Do not set it for
+task-analysis, automatically retry, or create a separate recovery request.
+
+Run status can additionally include bounded `diagnostics` with failed stage,
+terminal category, fixed safe summary, recent tool-error categories and available
+attempt/session IDs. Tool errors are context and may have been recovered; they
+do not determine task success or prove the terminal cause. RUNNING/accepted is
+not completion. Pipeline failures retain `EXECUTION_PIPELINE_FAILED`. The engine
+does not currently expose typed terminal causes. See the
+[execution API contract](../flowforge/README.md#session-strategy-and-execution-diagnostics)
+for limits, record compatibility, worker exit codes 0/1/2, sanitization and rollout
+prerequisites. These changes require a separately authorized deployment.

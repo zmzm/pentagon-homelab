@@ -115,7 +115,11 @@ export function requestSummary(request) {
       title: `🔐 Execute ${args.input.task_id}?`,
       request: 'May I run the full FlowForge pipeline for this task?',
       effect:
-        'This runs the production runner for one exact task, including execution. It can change the Mentory repository and real task queue and incurs configured model usage. Failed tasks use the runner’s checkpoint resume behavior. I will report the execution outcome here.',
+        'This runs the production runner for one exact task, including execution. It can change the Mentory repository and real task queue and incurs configured model usage. ' +
+        (args.input.fresh_session === true
+          ? 'Session strategy: fresh OpenCode session for this failed task, preserving checkpoints and workspace changes. '
+          : 'Session strategy: default runner session behavior, including checkpoint resume for failed tasks. ') +
+        'I will report the execution outcome here.',
     };
   }
   if (request.tool === 'ui-test.noop') {
@@ -141,6 +145,7 @@ const fieldLabels = {
   project: 'Project',
   task_id: 'Task',
   task_sha256: 'Task content hash',
+  fresh_session: 'Fresh OpenCode session',
   context: 'Additional context',
   test_only: 'Test only',
   effect: 'Effect',
@@ -261,6 +266,51 @@ export function compactApprovalResult(id, record) {
 
 // Only the authenticated gateway response enters this snapshot. In particular, there
 // is no FlowForge filesystem access or second model call in the delivery path.
+function executionDiagnostics(run) {
+  const detail = run.diagnostics;
+  if (!detail || typeof detail !== 'object') {
+    return '';
+  }
+  const rows = [];
+  const summaries = {
+    pipeline_failed: 'The engine reported task failure; review the attempt before retrying.',
+    worker_exception: 'An unexpected worker exception occurred; operator review is required.',
+    execution_rejected: 'Execution did not complete; review the error code before retrying.',
+  };
+  if (run.status === 'FAILED') {
+    if (
+      typeof detail.failed_stage === 'string' &&
+      /^[A-Za-z0-9_-]{1,100}$/.test(detail.failed_stage)
+    ) {
+      rows.push(`Failed stage: ${detail.failed_stage}`);
+    }
+    if (Object.hasOwn(summaries, detail.terminal_category)) {
+      rows.push(
+        `Terminal category: ${detail.terminal_category}`,
+        summaries[detail.terminal_category],
+      );
+    }
+  }
+  if (typeof detail.attempt_id === 'string' && /^[A-Za-z0-9_-]{1,200}$/.test(detail.attempt_id)) {
+    rows.push(`Attempt: ${detail.attempt_id}`);
+  }
+  if (
+    typeof detail.session_id === 'string' &&
+    /^ses[_-][A-Za-z0-9_-]{1,96}$/.test(detail.session_id)
+  ) {
+    rows.push(`Session: ${detail.session_id}`);
+  }
+  const categories = Array.isArray(detail.recent_tool_failure_categories)
+    ? detail.recent_tool_failure_categories
+        .filter((category) => ['permission_denied', 'tool_error'].includes(category))
+        .slice(-5)
+    : [];
+  if (categories.length) {
+    rows.push(`Recent tool errors (context only; not a terminal cause): ${categories.join(', ')}`);
+  }
+  return rows.length ? '\n' + rows.join('\n') : '';
+}
+
 export function workflowDelivery(run, compact = false) {
   if (run.workflow === 'task-execution') {
     const task = label(run.task_id);
@@ -271,7 +321,12 @@ export function workflowDelivery(run, compact = false) {
     const title =
       run.status === 'DONE' ? 'FlowForge execution completed' : 'FlowForge execution failed';
     const detail = `Task: ${task}\nRun: ${runId}\nOutcome: ${run.status === 'DONE' ? 'DONE' : 'FAILED'}\nCompleted: ${Number.isInteger(run.completed) ? run.completed : 0}\nFailed: ${Number.isInteger(run.failed) ? run.failed : 0}`;
-    const body = title + '\n' + detail + (run.status === 'DONE' ? '' : '\nError: ' + error);
+    const body =
+      title +
+      '\n' +
+      detail +
+      (run.status === 'DONE' ? '' : '\nError: ' + error) +
+      executionDiagnostics(run);
     return {
       workflow: 'task-execution',
       task,

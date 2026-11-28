@@ -15,6 +15,7 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
+from contextlib import redirect_stderr
 
 RUNNER = Path(__file__).resolve().parents[3] / 'flow-forge'
 sys.path.insert(0, str(RUNNER))
@@ -24,6 +25,7 @@ spec.loader.exec_module(api)
 
 from flowforge_config import RuntimeContext
 from flowforge_execution import Execution
+from flowforge_models import RunResult
 from flowforge_storage import atomic_json, read_tasks_jsonl, write_tasks_jsonl
 import pipeline_runner as pr
 
@@ -119,6 +121,173 @@ class ExecutionTests(unittest.TestCase):
         run.assert_not_called()
         self.assertEqual(self.queue.read_bytes(), before)
         self.assertEqual(json.loads(self.path.read_text())['error'], 'TASK_CHANGED_REVIEW_AGAIN')
+
+    def test_fresh_session_requires_actual_boolean_and_failed_exact_task(self):
+        for invalid in (None, 0, 1, 'true', 'false', [], {}):
+            with self.subTest(value=invalid), self.assertRaises(api.Failure):
+                api.validate_request({'workflow': 'task-execution',
+                    'input': {**self.payload['input'], 'fresh_session': invalid}})
+        for value in (False, True):
+            data = {**self.payload['input'], 'fresh_session': value}
+            self.assertEqual(api.validate_request({'workflow': 'task-execution', 'input': data}), data)
+        service = self.service()
+        with patch.object(api.subprocess, 'Popen') as spawn:
+            with self.assertRaisesRegex(api.Failure, 'FRESH_SESSION_REQUIRES_FAILED_TASK'):
+                service.submit({'workflow': 'task-execution',
+                    'input': {**self.payload['input'], 'fresh_session': True}})
+        spawn.assert_not_called()
+        self.record['fresh_session'] = True
+        atomic_json(self.path, self.record)
+        with patch.object(Execution, 'run_task') as run:
+            self.assertEqual(api.worker_main(self.path), api.EXIT_FAILED)
+        run.assert_not_called()
+        self.assertEqual(read_tasks_jsonl(self.queue)[0]['status'], 'todo')
+
+    def test_unsupported_engine_rejects_fresh_session_before_spawn(self):
+        write_tasks_jsonl(self.queue, [{'id': 'test', 'task_file': str(self.task), 'status': 'failed'}])
+        service = self.service()
+        with patch.object(api, 'supports_fresh_session', return_value=False), \
+                patch.object(api.subprocess, 'Popen') as spawn:
+            with self.assertRaisesRegex(api.Failure, 'FRESH_SESSION_UNSUPPORTED'):
+                service.submit({'workflow': 'task-execution',
+                    'input': {**self.payload['input'], 'fresh_session': True}})
+        spawn.assert_not_called()
+        self.assertEqual(list(service.state.glob('execution-*.json')), [])
+
+    def test_fresh_engine_resume_keeps_checkpoints_and_workspace_edits(self):
+        calls = []
+        fail_execution = True
+        names = {'concept-plan': 'concept-plan.md', 'grounded-hard': 'grounded-plan.md',
+                 'execution-plan': 'execution.md'}
+        edit = self.project / 'preserved.txt'
+        def process(**kwargs):
+            calls.append((kwargs['agent'], kwargs.get('session_id')))
+            if kwargs['agent'] == 'execution-plan' and fail_execution:
+                edit.write_text('Keep this work')
+                return 1, '', 'ses_old', False
+            report = 'Fixture'
+            if kwargs['agent'] == 'execution-plan':
+                report = re.search(r'<!-- flowforge-completion: (\{.*\}) -->', kwargs['message']).group(0)
+            (kwargs['files'][0].parent / names[kwargs['agent']]).write_text(report)
+            return 0, '', 'ses_new', False
+        with patch.object(pr, 'run_opencode_step_stream', side_effect=process):
+            self.assertEqual(api.worker_main(self.path), api.EXIT_FAILED)
+            checkpoints = read_tasks_jsonl(self.queue)[0]['checkpoints']
+            self.assertEqual(set(checkpoints), {'concept', 'grounded'})
+            fail_execution = False
+            calls.clear()
+            atomic_json(self.path, {**self.record, 'fresh_session': True})
+            self.assertEqual(api.worker_main(self.path), api.EXIT_OK)
+        self.assertEqual(calls, [('execution-plan', None)])
+        self.assertEqual(edit.read_text(), 'Keep this work')
+        row = read_tasks_jsonl(self.queue)[0]
+        self.assertEqual(row['status'], 'done')
+        for step, checkpoint in checkpoints.items():
+            self.assertEqual(row['checkpoints'][step], checkpoint)
+        self.assertEqual(json.loads(self.path.read_text())['fresh_session'], True)
+
+    def test_structured_failure_and_recoverable_errors_are_separate(self):
+        from flowforge_opencode import PERMISSION_REJECTION
+        secret = 'secret-token-and-tool-input'
+        def run(task_id, callback, control, **options):
+            callback({'kind': 'run_start', 'attempt_id': 'fixture-attempt'})
+            callback({'kind': 'session', 'session_id': 'ses_fixture'})
+            for index in range(8):
+                callback({'kind': 'opencode_event', 'event': {'type': 'tool_use', 'part': {
+                    'tool': 'bash', 'state': {'status': 'error',
+                        'error': PERMISSION_REJECTION if index == 7 else secret, 'input': secret}}}})
+            callback({'kind': 'error', 'text': secret})
+            return RunResult(ok, task_id, 'ses_fixture', None, secret,
+                             None if ok else 'execution', 'fixture-attempt')
+        for ok in (False, True):
+            with self.subTest(ok=ok):
+                atomic_json(self.path, self.record)
+                with patch.object(Execution, 'run_task', side_effect=run), \
+                        self.assertLogs(level='WARNING') as logs:
+                    code = api.worker_main(self.path)
+                result = json.loads(self.path.read_text())
+                self.assertEqual(code, api.EXIT_OK if ok else api.EXIT_FAILED)
+                self.assertEqual(result['status'], 'DONE' if ok else 'FAILED')
+                detail = result['diagnostics']
+                self.assertEqual(detail['attempt_id'], 'fixture-attempt')
+                self.assertEqual(detail['session_id'], 'ses_fixture')
+                self.assertEqual(detail['recent_tool_failure_categories'], ['tool_error'] * 4 + ['permission_denied'])
+                if ok:
+                    self.assertNotIn('terminal_category', detail)
+                    self.assertNotIn('failed_stage', detail)
+                else:
+                    self.assertEqual(result['error'], 'EXECUTION_PIPELINE_FAILED')
+                    self.assertEqual(detail['failed_stage'], 'execution')
+                    self.assertEqual(detail['terminal_category'], 'pipeline_failed')
+                self.assertNotIn(secret, json.dumps(result))
+                self.assertNotIn(secret, str(logs.output))
+
+    def test_unexpected_exception_has_safe_internal_frames_and_nonzero_exit(self):
+        stderr = io.StringIO()
+        with patch.object(Execution, 'run_task', side_effect=RuntimeError('private-token')), \
+                redirect_stderr(stderr), self.assertLogs(level='WARNING') as logs:
+            code = api.worker_main(self.path)
+        self.assertEqual(code, api.EXIT_EXCEPTION)
+        result = json.loads(self.path.read_text())
+        self.assertEqual(result['status'], 'FAILED')
+        self.assertEqual(result['diagnostics']['terminal_category'], 'worker_exception')
+        self.assertIn('finished_at', result)
+        self.assertIn('RuntimeError', stderr.getvalue())
+        self.assertIn('frames', stderr.getvalue())
+        self.assertNotIn('private-token', stderr.getvalue() + str(logs.output) + json.dumps(result))
+
+    def test_worker_persistence_failure_exits_nonzero_and_is_reconciled(self):
+        with patch.object(Execution, 'run_task', return_value=RunResult(True, 'test', None, None, 'done')), \
+                patch.object(api, 'save_record', side_effect=[None, OSError('private-path')]), \
+                redirect_stderr(io.StringIO()):
+            self.assertEqual(api.worker_main(self.path), api.EXIT_EXCEPTION)
+        self.assertEqual(api.load_record(self.path)['status'], 'RUNNING')
+        service = api.ExecutionAPI(self.root)
+        self.addCleanup(service.close)
+        self.assertEqual(service.get(self.record['run_id'])['error'], 'EXECUTION_INTERRUPTED_REVIEW_REQUIRED')
+
+    def test_historical_record_and_false_session_preserve_engine_call(self):
+        self.assertNotIn('fresh_session', api.load_record(self.path))
+        for extra in ({}, {'fresh_session': False}):
+            atomic_json(self.path, {**self.record, **extra})
+            with patch.object(Execution, 'run_task', return_value=RunResult(True, 'test', None, None, 'done')) as run:
+                self.assertEqual(api.worker_main(self.path), api.EXIT_OK)
+            self.assertEqual(run.call_args.kwargs, {})
+
+    def test_worker_entrypoint_process_exit_matches_persisted_terminal_outcome(self):
+        code = '''
+import json, os, runpy, sys
+from unittest.mock import patch
+import test_execution as fixture
+from flowforge_execution import Execution
+from flowforge_models import RunResult
+case = fixture.ExecutionTests()
+case.setUp()
+mode = sys.argv[1]
+def run(*args, **kwargs):
+    if mode == 'exception':
+        raise RuntimeError('private-worker-secret')
+    return RunResult(mode == 'done', 'test', 'ses_fixture', None, 'fixture', 'execution', 'attempt')
+sys.argv = [fixture.api.__file__, '--worker', case.record['run_id']]
+try:
+    with patch.object(Execution, 'run_task', side_effect=run), \\
+         patch('flowforge_config.resolve_context', return_value=case.context), \\
+         patch.dict(os.environ, {'FLOWFORGE_EXECUTION_STATE': str(case.root)}):
+        runpy.run_path(fixture.api.__file__, run_name='__main__')
+except SystemExit as stopped:
+    print(case.path.read_text())
+    case.doCleanups()
+    sys.exit(stopped.code)
+'''
+        for mode, expected in (('done', 0), ('failed', 1), ('exception', 2)):
+            with self.subTest(mode=mode):
+                process = subprocess.run([sys.executable, '-c', code, mode],
+                    cwd=Path(__file__).parent, capture_output=True, text=True, timeout=15)
+                self.assertEqual(process.returncode, expected, process.stderr)
+                record = json.loads(process.stdout)
+                self.assertEqual(record['status'], 'DONE' if mode == 'done' else 'FAILED')
+                self.assertIn('finished_at', record)
+                self.assertNotIn('private-worker-secret', process.stderr + process.stdout)
 
     def test_execution_conflicts_with_host_runner_lease(self):
         lease = Execution.open(self.context)
@@ -219,6 +388,17 @@ class ExecutionTests(unittest.TestCase):
                 self.assertEqual(result['status'], status)
                 self.assertEqual(result['finished_at'], 123)
                 self.assertEqual(result['error'], 'fixture-error' if status == 'FAILED' else None)
+
+    def test_fresh_submission_retains_exact_flag_in_worker_record(self):
+        write_tasks_jsonl(self.queue, [{'id': 'test', 'task_file': str(self.task), 'status': 'failed'}])
+        self.payload['input']['fresh_session'] = True
+        service = self.service()
+        record, _ = self.launch(service, 'DONE', 'gated')
+        self.assertTrue(record['fresh_session'])
+        self.assertTrue(api.load_record(service.state / (record['run_id'] + '.json'))['fresh_session'])
+        (service.state / (record['run_id'] + '.release')).touch()
+        self.drained(service)
+        self.assertTrue(service.get(record['run_id'])['fresh_session'])
 
     def test_real_worker_exit_without_terminal_record_requires_review(self):
         service = self.service()

@@ -17,6 +17,25 @@ with patch.dict(os.environ, {'GATEWAY_TOKEN': 'fixture-gateway-token',
 
 
 class ServiceDiscovery(unittest.TestCase):
+    def test_execution_session_flag_is_strict_optional_and_forwarded_in_existing_tool(self):
+        data = {'project': 'mentory', 'task_id': 'failed-fixture', 'task_sha256': 'a' * 64}
+        for extra in ({}, {'fresh_session': False}, {'fresh_session': True}):
+            with self.subTest(extra=extra), patch.object(bridge, 'call') as call:
+                bridge.flowforge_run('task-execution', 'session', 'Execute fixture',
+                                    bridge.TaskAnalysisInput(**data, **extra), 'approval-fixture')
+                call.assert_called_once_with('/flowforge/run', 'session', 'Execute fixture',
+                    {'workflow': 'task-execution', 'input': {**data, **extra}}, 'approval-fixture')
+        for invalid in (None, 0, 1, 'true', 'false', [], {}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                bridge.TaskAnalysisInput(**data, fresh_session=invalid)
+        tools = {tool.name: tool.model_dump(by_alias=True) for tool in asyncio.run(bridge.mcp.list_tools())}
+        self.assertNotIn('task_resume', tools)
+        schema = tools['flowforge_run']['inputSchema']
+        definition = schema['$defs']['TaskAnalysisInput']
+        self.assertEqual(definition['properties']['fresh_session']['type'], 'boolean')
+        self.assertNotIn('fresh_session', definition['required'])
+        self.assertIn('fresh_session=true', tools['flowforge_run']['description'])
+
     def test_approval_status_is_registered_and_forwards_only_read_context(self):
         tools = asyncio.run(bridge.mcp.list_tools())
         tool = next(tool for tool in tools if tool.name == 'approval_get_status')

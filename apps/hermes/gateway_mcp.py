@@ -5,7 +5,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any, Literal
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 try:
     from mcp.server.mcpserver import MCPServer
 except ModuleNotFoundError as error:
@@ -25,6 +25,8 @@ class TaskAnalysisInput(BaseModel):
     task_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     context: str | None = Field(default=None, max_length=5000,
                                description="Concise retrieved project knowledge with source citations; the exact field name is context.")
+    fresh_session: StrictBool = Field(default=False,
+        description="Execution only: explicitly start a new OpenCode session for an exact failed task, retaining checkpoints and workspace changes. Omit for normal resume.")
 
 
 def call(path: str, session_id: str, user_request: str, payload=None, approval_id=None):
@@ -154,6 +156,11 @@ def flowforge_run(workflow: str, session_id: str, user_request: str,
     use project=mentory, task_id and task_sha256 from the task list, omit context.
     To execute next, first resolve next_task to its exact ID and hash. Never replace
     an analysis request with execution. Failed tasks resume via runner checkpoints.
+    Only when the user explicitly requests a fresh session for a selected failed
+    task, set input.fresh_session=true. Omit or false keeps normal session behavior.
+    Fresh session preserves checkpoints and workspace edits; it is not a reset.
+    Never automatically retry or choose fresh session after a failure. This option
+    is part of the exact Telegram-approved action; analysis must omit it.
     For task-analysis use project=mentory, task_id, task_sha256 and
     input.context for concise retrieved knowledge with citations (max 5000 chars).
     Do not use knowledge_context or other input fields. Discover tasks first. Telegram
@@ -161,7 +168,7 @@ def flowforge_run(workflow: str, session_id: str, user_request: str,
     Never substitute another task or retry an uncertain write outcome.
     """
     return call("/flowforge/run", session_id, user_request,
-                {"workflow": workflow, "input": input.model_dump(exclude_none=True)}, approval_id)
+                {"workflow": workflow, "input": input.model_dump(exclude_none=True, exclude_unset=True)}, approval_id)
 
 
 @mcp.tool()

@@ -117,7 +117,10 @@ export function operation(tool, args, policy) {
       }
     }
     if (args.workflow === 'task-execution') {
-      object(args.input, ['project', 'task_id', 'task_sha256']);
+      object(args.input, ['project', 'task_id', 'task_sha256', 'fresh_session']);
+      if (Object.hasOwn(args.input, 'fresh_session')) {
+        check(typeof args.input.fresh_session === 'boolean');
+      }
       check(
         args.input.project === 'mentory' &&
           typeof args.input.task_id === 'string' &&

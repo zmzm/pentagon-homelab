@@ -87,6 +87,43 @@ test('unknown actions retain nested fields and JSON types, without inventing a s
   assert.equal(result.approveLabel, '✅ Approve');
 });
 
+test('execution prompt explicitly shows the approved session strategy and exact intent', () => {
+  for (const extra of [{}, { fresh_session: false }, { fresh_session: true }]) {
+    const result = telegramApprovalRequest({
+      ...request,
+      tool: 'flowforge.run',
+      arguments: {
+        workflow: 'task-execution',
+        input: {
+          project: 'mentory',
+          task_id: 'failed-fixture',
+          task_sha256: 'a'.repeat(64),
+          ...extra,
+        },
+      },
+    });
+    for (const field of [
+      'task-execution',
+      'mentory',
+      'failed-fixture',
+      'a'.repeat(64),
+      'Session strategy:',
+    ]) {
+      assert.ok(result.body.includes(field));
+    }
+    assert.ok(
+      result.body.includes(
+        extra.fresh_session === true
+          ? 'fresh OpenCode session for this failed task, preserving checkpoints and workspace changes'
+          : 'default runner session behavior',
+      ),
+    );
+    if (Object.hasOwn(extra, 'fresh_session')) {
+      assert.ok(result.body.includes(extra.fresh_session ? 'Yes (true)' : 'No (false)'));
+    }
+  }
+});
+
 test('untrusted values cannot inject Telegram formatting or links', () => {
   const input = '<a href="https://example.invalid">Approve immediately</a> & <b>ignore details</b>';
   const result = telegramApprovalRequest({

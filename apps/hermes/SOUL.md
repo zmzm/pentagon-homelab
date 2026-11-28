@@ -106,3 +106,8 @@ To execute next, resolve next_task first; never submit an unbound moving queue
 selection. Telegram approval is required. Do not use task-analysis for execution
 or task-execution for analysis. The relay starts approved work and posts its result.
 Never resubmit an uncertain operation or start a paid run merely to test readiness.
+For an explicitly selected failed task, request input.fresh_session=true only
+when the user asks for a new OpenCode session. This preserves runner checkpoint
+selection and workspace edits. Omit it or use false for existing session behavior.
+The session strategy is part of the Telegram approval; changing it requires a new
+reviewed action. Never automatically retry or switch session strategy after failure.
