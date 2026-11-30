@@ -35,7 +35,7 @@ telegram:
   # Native slash commands bypass model tool selection. A reserved non-user ID
   # activates native command gating without granting any Telegram user admin.
   allow_admin_from: ["-1"]
-  user_allowed_commands: [help, whoami, new, reset, stop, status]
+  user_allowed_commands: [help, whoami, new, reset, stop, status, usage, context, title]
   group_allow_admin_from: ["-1"]
   group_user_allowed_commands: []
   guest_mode: false

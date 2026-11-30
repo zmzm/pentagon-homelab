@@ -180,10 +180,13 @@ class TelegramConfigurationTests(unittest.TestCase):
                                chat_type='dm', user_id='123456')
         policy = policy_for_source(self.config, source)
         self.assertTrue(policy.enabled)
-        for command in ('help', 'whoami', 'new', 'reset', 'stop', 'status'):
+        for command in ('help', 'whoami', 'new', 'reset', 'stop', 'status',
+                        'usage', 'context', 'title'):
             self.assertTrue(policy.can_run(source.user_id, command), command)
         for command in ('cron', 'schedule', 'terminal', 'shell', 'update', 'reload',
-                        'config', 'tools', 'model', 'approve', 'skills'):
+                        'config', 'tools', 'model', 'approve', 'skills',
+                        'agents', 'tasks', 'resume', 'sessions', 'reasoning',
+                        'retry', 'undo', 'compress', 'queue', 'steer', 'bg', 'goal'):
             self.assertFalse(policy.can_run(source.user_id, command), command)
 
     def test_retained_pairing_cannot_expand_allowlist(self):

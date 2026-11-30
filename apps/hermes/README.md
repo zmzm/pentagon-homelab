@@ -191,7 +191,9 @@ No Telegram home channel is introduced, so schedules and approvals stay on Matri
 Native slash commands have a separate permission path from model tools. The
 nonempty `allow_admin_from: ["-1"]` activates native slash gating with an ID that
 cannot be a positive Telegram user ID; **an empty admin list disables gating in
-this image**. Only `help`, `whoami`, `new`, `reset`, `stop` and `status` are allowed.
+this image**. Only `help`, `whoami`, `new`, `reset`, `stop`, `status`, `usage`,
+`context` and `title` are allowed. The latter three expose usage/context diagnostics
+and let the user name the current session; they do not grant command administration.
 Group command administration is similarly gated. This preserves native skill reads
 through the model while excluding command-based configuration, update, toolset
 changes and cron management.
