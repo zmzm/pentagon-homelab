@@ -15,6 +15,8 @@ from gateway.authz_mixin import GatewayAuthorizationMixin
 from gateway.config import Platform, load_gateway_config
 from gateway.slash_access import policy_for_source
 from gateway.session import SessionSource
+from gateway.platforms.base import MessageEvent
+from gateway.slash_commands_model import GatewayModelCommandsMixin
 from plugins.platforms.telegram.adapter import TelegramAdapter, _redact_telegram_error_text
 from telegram import Chat, Message, Update, User
 
@@ -181,13 +183,61 @@ class TelegramConfigurationTests(unittest.TestCase):
         policy = policy_for_source(self.config, source)
         self.assertTrue(policy.enabled)
         for command in ('help', 'whoami', 'new', 'reset', 'stop', 'status',
-                        'usage', 'context', 'title'):
+                        'usage', 'context', 'title', 'model'):
             self.assertTrue(policy.can_run(source.user_id, command), command)
         for command in ('cron', 'schedule', 'terminal', 'shell', 'update', 'reload',
-                        'config', 'tools', 'model', 'approve', 'skills',
+                        'config', 'tools', 'approve', 'skills',
                         'agents', 'tasks', 'resume', 'sessions', 'reasoning',
                         'retry', 'undo', 'compress', 'queue', 'steer', 'bg', 'goal'):
             self.assertFalse(policy.can_run(source.user_id, command), command)
+
+    def test_model_switch_guard_uses_native_parser_with_session_scope(self):
+        from hermes_cli.model_switch import parse_model_switch_args, resolve_persist_behavior
+        from model_policy import CHOICES
+
+        class Parsed(Exception):
+            pass
+
+        source = SessionSource(platform=Platform.TELEGRAM, chat_id='123456',
+                               chat_type='dm', user_id='123456')
+        runner = SimpleNamespace(config=self.config)
+        self.assertEqual(GatewayModelCommandsMixin._handle_model_command_locked.__module__, 'model_policy')
+        for choice, (model, provider) in CHOICES.items():
+            event = MessageEvent(text='/model ' + choice, source=source)
+
+            def capture(raw):
+                request = parse_model_switch_args(raw)
+                self.assertEqual(request.errors, ())
+                self.assertEqual((request.target, request.explicit_provider), (model, provider))
+                self.assertTrue(request.is_session)
+                self.assertFalse(request.is_global or request.is_once or request.force_refresh)
+                self.assertFalse(resolve_persist_behavior(request.is_global, request.is_session,
+                    is_once=request.is_once, explicit_provider=request.explicit_provider))
+                raise Parsed()
+
+            with patch.dict(os.environ, {'DEEPSEEK_API_KEY': 'offline-fixture'}), \
+                    patch('hermes_cli.model_switch.parse_model_switch_args', side_effect=capture):
+                with self.assertRaises(Parsed):
+                    asyncio.run(GatewayModelCommandsMixin._handle_model_command_locked(runner, event))
+            self.assertEqual(event.text, '/model ' + choice)
+            self.assertEqual(event.get_command_args(), choice)
+
+    def test_model_flags_and_picker_callbacks_are_blocked_before_mutation(self):
+        from model_policy import HELP
+        source = SessionSource(platform=Platform.TELEGRAM, chat_id='123456',
+                               chat_type='dm', user_id='123456')
+        for args in ('', 'deepseek --global', 'glm --runtime on', 'glm --reasoning high',
+                     'custom:fixture', '--provider deepseek', 'deepseek --refresh'):
+            event = MessageEvent(text='/model ' + args, source=source)
+            self.assertEqual(asyncio.run(GatewayModelCommandsMixin._handle_model_command_locked(
+                SimpleNamespace(), event)), HELP)
+        ctx = SimpleNamespace(persist_global=False, one_turn=False, reasoning_effort='')
+        self.assertEqual(asyncio.run(GatewayModelCommandsMixin._commit_model_switch_locked(
+            SimpleNamespace(), None, ctx, source=source, picker=True)), HELP)
+        with patch.dict(os.environ, {'DEEPSEEK_API_KEY': ''}):
+            reply = asyncio.run(GatewayModelCommandsMixin._handle_model_command_locked(
+                SimpleNamespace(), MessageEvent(text='/model deepseek', source=source)))
+            self.assertIn('current model has been kept', reply)
 
     def test_retained_pairing_cannot_expand_allowlist(self):
         self.runner.pairing_store = Mock()

@@ -32,6 +32,8 @@ def validate_home_channel(allowed_users, home_channel):
 
 def install(allowed_users):
     policy = TelegramPolicy(allowed_users)
+    from model_policy import install as install_model_policy
+    install_model_policy(policy)
     from gateway.authz_mixin import GatewayAuthorizationMixin
 
     original_authorize = GatewayAuthorizationMixin._is_user_authorized

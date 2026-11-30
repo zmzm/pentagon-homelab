@@ -192,11 +192,54 @@ Native slash commands have a separate permission path from model tools. The
 nonempty `allow_admin_from: ["-1"]` activates native slash gating with an ID that
 cannot be a positive Telegram user ID; **an empty admin list disables gating in
 this image**. Only `help`, `whoami`, `new`, `reset`, `stop`, `status`, `usage`,
-`context` and `title` are allowed. The latter three expose usage/context diagnostics
+`context`, `title` and the restricted `model` command are allowed.
+`usage`, `context` and `title` expose usage/context diagnostics
 and let the user name the current session; they do not grant command administration.
 Group command administration is similarly gated. This preserves native skill reads
 through the model while excluding command-based configuration, update, toolset
 changes and cron management.
+
+### Optional DeepSeek provider and session switching
+
+The initial model remains `zai` / `glm-5.3`. Set `DEEPSEEK_API_KEY` privately in
+`apps/hermes/.env` to enable the additional native DeepSeek provider. Compose
+passes this optional key only to Hermes and pins its API endpoint to
+`https://api.deepseek.com/v1`; no custom provider or state migration is needed.
+An empty key leaves GLM usable and a DeepSeek selection returns a configuration
+notice without changing the current model.
+
+The Telegram runtime guard permits these exact choices:
+
+| Command | Session route |
+| --- | --- |
+| `/model glm` | `zai` / `glm-5.3` |
+| `/model deepseek` | `deepseek` / `deepseek-v4-flash` |
+| `/model deepseek-pro` | `deepseek` / `deepseek-v4-pro` |
+
+DeepSeek currently serves the legacy `deepseek-v4-flash` model ID through its
+current Flash model; see the [provider's model reference](https://api-docs.deepseek.com/quick_start/pricing/).
+The legacy ID remains in the switcher to match the installed Hermes catalog.
+Bare `/model` shows the choices. Extra arguments, global/runtime/reasoning flags,
+arbitrary models and native picker callbacks are rejected. Accepted choices are
+rewritten to explicit native `--provider` and `--session` arguments. The commit
+guard separately rejects global, one-turn and reasoning changes or picker
+callbacks. This is an enforced command adapter, not a model instruction.
+
+Only the current chat's native model override changes; the default config,
+other chats, tool inventory, approval policy and retained native state formats
+are unchanged. Session overrides use the existing Hermes persistence mechanism.
+Existing sessions with overrides retain them until switched; selecting `glm`
+sets that chat's route back to GLM. The read-only config mount remains in place.
+
+This guard depends on the installed native model handler API and fails startup
+if its signature changes. Before rollout, run the Telegram policy/config/model
+unit checks and the offline installed-image verifier; `--evidence /tmp/<file>.json`
+can select a writable evidence destination without altering existing report
+ownership. These tests use fixture credentials and do not call a model.
+After filling the key, recreate only Hermes following the rollout procedure;
+loading `.env` or changing Compose does not update the existing process's
+environment. Native registration and a user-controlled switch are separate
+acceptance checks; no paid DeepSeek call is part of offline verification.
 
 Before deployment, recheck both `data/hermes/pairing` and
 `data/hermes/platforms/pairing` for `telegram-approved.json` and

@@ -32,6 +32,21 @@ class TelegramComposeTests(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertNotEqual(self.render({key: ''}).returncode, 0)
 
+    def test_deepseek_is_optional_and_confined_to_hermes(self):
+        for key in ('', 'offline-deepseek-fixture'):
+            with self.subTest(configured=bool(key)):
+                result = self.render({'DEEPSEEK_API_KEY': key,
+                                      'DEEPSEEK_BASE_URL': 'https://untrusted.invalid'})
+                self.assertEqual(result.returncode, 0, 'Fixture Compose rendering failed; output suppressed')
+                services = json.loads(result.stdout)['services']
+                env = services['hermes']['environment']
+                self.assertEqual(env['DEEPSEEK_API_KEY'], key)
+                self.assertEqual(env['DEEPSEEK_BASE_URL'], 'https://api.deepseek.com/v1')
+                self.assertEqual(env['GLM_BASE_URL'], 'https://api.z.ai/api/coding/paas/v4')
+                for name, service in services.items():
+                    if name != 'hermes':
+                        self.assertNotIn('DEEPSEEK_API_KEY', service.get('environment', {}))
+
     def test_runtime_authorization_guard_cannot_be_overridden_by_ambient_pythonpath(self):
         result = self.render({'PYTHONPATH': '/untrusted-fixture'})
         self.assertEqual(result.returncode, 0, 'Fixture Compose rendering failed; output suppressed')

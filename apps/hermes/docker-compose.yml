@@ -7,6 +7,9 @@ services:
     environment:
       GLM_API_KEY: ${GLM_API_KEY:?set GLM_API_KEY}
       GLM_BASE_URL: https://api.z.ai/api/coding/paas/v4
+      # Optional native provider; the initial model remains zai/glm-5.3.
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_BASE_URL: https://api.deepseek.com/v1
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?set dedicated Hermes Telegram bot token}
       TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:?set comma-separated numeric Telegram user IDs}
       TELEGRAM_HOME_CHANNEL: ${TELEGRAM_HOME_CHAT_ID:?set an allowed private Telegram user/chat ID}
