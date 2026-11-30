@@ -207,7 +207,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--live', action='store_true',
                         help='Forward GLM/gateway credentials and send diagnostic evidence to GLM')
-    live = parser.parse_args().live
+    parser.add_argument('--evidence', type=Path,
+                        help='Write evidence to this path instead of the default reports file')
+    args = parser.parse_args()
+    live = args.live
     name = 'hermes-skills-validation-' + uuid.uuid4().hex[:10]
     record = {'utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
               'coverage': ('CLI behavioral; CLI/Telegram/cron effective schemas; no Matrix message sent'
@@ -345,8 +348,8 @@ print('PASS: native CLI and gateway startup imports use the production cache and
             docker('rm', '-f', name)
         record['production_containers_unchanged'] = states() == before_states
         record['production_skills_and_memory_unchanged'] = json.loads(python(SOURCE, SNAPSHOT)) == before_data
-        evidence = ROOT / ('reports/hermes-skills-evidence.json' if live else
-                           'reports/hermes-skills-static-evidence.json')
+        evidence = args.evidence or ROOT / ('reports/hermes-skills-evidence.json' if live else
+                                           'reports/hermes-skills-static-evidence.json')
         evidence.parent.mkdir(exist_ok=True)
         evidence.write_text(json.dumps(record, ensure_ascii=False, indent=2) + '\n')
         evidence.chmod(0o600)
