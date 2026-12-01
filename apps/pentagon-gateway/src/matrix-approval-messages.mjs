@@ -247,9 +247,21 @@ export function compactApprovalResult(id, record) {
       reference,
     ]);
   }
-  if (record.tool === 'flowforge.run' && record.outcome?.data?.run_id) {
+  const runId = record.outcome?.data?.run_id || record.submission?.run_id;
+  if (record.tool === 'flowforge.run' && runId && record.arguments?.workflow === 'task-execution') {
+    const unknown = record.status !== 'DONE';
+    return compactMessage(
+      unknown ? '⚠️ Execution submission unconfirmed' : '⏳ Execution submitted',
+      [
+        `Run: ${runId}`,
+        'I will read the FlowForge result without submitting the task again.',
+        reference,
+      ],
+    );
+  }
+  if (record.tool === 'flowforge.run' && runId) {
     return compactMessage('⏳ Planning started', [
-      `Run: ${record.outcome.data.run_id}`,
+      `Run: ${runId}`,
       'Only concept and grounded planning steps run; the source repository stays read-only. I will post the completed plans here.',
       reference,
     ]);
@@ -313,14 +325,21 @@ function executionDiagnostics(run) {
 
 export function workflowDelivery(run, compact = false) {
   if (run.workflow === 'task-execution') {
+    const rejected = run.process_status === 'rejected';
+    const unknown = run.outcome_known === false && !rejected;
     const task = label(run.task_id);
     const runId = label(run.run_id);
     const error = /^[A-Z][A-Z0-9_]{0,79}$/.test(run.error)
       ? run.error
       : 'EXECUTION_PIPELINE_FAILED';
-    const title =
-      run.status === 'DONE' ? 'FlowForge execution completed' : 'FlowForge execution failed';
-    const detail = `Task: ${task}\nRun: ${runId}\nOutcome: ${run.status === 'DONE' ? 'DONE' : 'FAILED'}\nCompleted: ${Number.isInteger(run.completed) ? run.completed : 0}\nFailed: ${Number.isInteger(run.failed) ? run.failed : 0}`;
+    const title = unknown
+      ? 'FlowForge execution outcome unknown; operator review required'
+      : rejected
+        ? 'FlowForge execution rejected before an attempt started'
+        : run.status === 'DONE'
+          ? 'FlowForge execution completed'
+          : 'FlowForge execution failed';
+    const detail = `Task: ${task}\nRun: ${runId}\nOutcome: ${unknown ? 'UNKNOWN' : run.status === 'DONE' ? 'DONE' : 'FAILED'}\nCompleted: ${Number.isInteger(run.completed) ? run.completed : 0}\nFailed: ${Number.isInteger(run.failed) ? run.failed : 0}`;
     const body =
       title +
       '\n' +

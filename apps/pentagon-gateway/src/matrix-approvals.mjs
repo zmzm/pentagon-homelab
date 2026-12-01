@@ -207,6 +207,7 @@ export class ApprovalRelay {
     return this.finish(id, prompt, record);
   }
   async finish(id, prompt, record) {
+    const runId = record.outcome?.data?.run_id || record.submission?.run_id;
     let text;
     if (record.status === 'REJECTED') {
       text = `Rejected ${id}. No action was executed.`;
@@ -222,8 +223,11 @@ export class ApprovalRelay {
     } else {
       text = `Approval ${id}: execution outcome is uncertain (${record.status}). Inspect safely; do not retry the action automatically.`;
     }
-    if (record.tool === 'flowforge.run' && record.outcome?.data?.run_id) {
-      text = `Approved ${id}. FlowForge planning run ${record.outcome.data.run_id} started. Only concept and grounded planning steps run; the source repository stays read-only. I will post the completed plans here.`;
+    if (record.tool === 'flowforge.run' && runId) {
+      text =
+        record.arguments?.workflow === 'task-execution'
+          ? `FlowForge execution ${runId}: ${record.status === 'UNCERTAIN' || record.status === 'CONSUMED' ? 'submission unconfirmed' : 'submitted'}. I will read its result without submitting again.`
+          : `Approved ${id}. FlowForge planning run ${runId} started. Only concept and grounded planning steps run; the source repository stays read-only. I will post the completed plans here.`;
     }
     if (prompt.presentation === 'compact-v1') {
       text =
@@ -234,7 +238,7 @@ export class ApprovalRelay {
         );
     }
     await this.notify(id, 'result', text);
-    if (record.tool === 'flowforge.run' && record.outcome?.data?.run_id) {
+    if (record.tool === 'flowforge.run' && runId) {
       prompt.workflowPending = true;
     }
     prompt.finished = true;

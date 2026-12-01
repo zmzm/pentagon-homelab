@@ -486,3 +486,96 @@ test('execution completion sends a terminal notice without requiring planning do
   assert.equal(f.state.prompts[id].workflowPending, false);
   assert.ok(f.sends.some((s) => s.payload.text.includes('execution completed')));
 });
+
+test('uncertain FlowForge submission is reconciled by reads and delivered in Telegram without replay', async () => {
+  const f = fixture();
+  f.record.tool = 'flowforge.run';
+  f.record.arguments = {
+    workflow: 'task-execution',
+    input: { project: 'mentory', task_id: 'one' },
+  };
+  f.record.status = 'CONSUMED';
+  f.record.submission = { request_id: id, run_id: `execution-${id}` };
+  const nativeResult = {
+    workflow: 'task-execution',
+    status: 'DONE',
+    outcome_known: true,
+    task_id: 'one',
+    run_id: `execution-${id}`,
+    completed: 1,
+    failed: 0,
+  };
+  const reads = [];
+  f.relay.gateway = async (method, path) => {
+    assert.equal(method, 'GET');
+    reads.push(path);
+    return path.endsWith('/workflow') ? { data: nativeResult } : structuredClone(f.record);
+  };
+  const p = (f.state.prompts[id] = {
+    ...prompt,
+    decision: { approve: true },
+    executionAttempted: true,
+  });
+  await f.relay.reconcile(id, p);
+  assert.equal(p.workflowPending, true);
+  assert.ok(f.sends.some((s) => s.payload.text.includes('submission unconfirmed')));
+  await f.relay.workflowResult(id, p);
+  const delivered = f.sends.length;
+  await f.relay.workflowResult(id, p);
+  assert.equal(f.sends.length, delivered);
+  assert.equal(p.workflowDelivery.status, 'delivered');
+  assert.equal(f.writes.length, 0);
+  assert.ok(reads.some((path) => path.endsWith('/workflow')));
+  assert.equal(nativeResult.status, 'DONE');
+});
+
+test('Telegram delivery failure preserves native success and retries no execution', async () => {
+  const f = fixture();
+  const result = {
+    workflow: 'task-execution',
+    status: 'DONE',
+    outcome_known: true,
+    task_id: 'one',
+    run_id: `execution-${id}`,
+    completed: 1,
+    failed: 0,
+  };
+  f.relay.gateway = async (method) => {
+    assert.equal(method, 'GET');
+    return { data: result };
+  };
+  f.relay.telegram = async () => {
+    throw new Error('lost delivery response');
+  };
+  const p = (f.state.prompts[id] = { ...prompt, finished: true, workflowPending: true });
+  await assert.rejects(f.relay.workflowResult(id, p), /TELEGRAM_DELIVERY_INCOMPLETE/);
+  assert.equal(p.workflowDelivery.outcome, 'DONE');
+  const restarted = new TelegramApprovalRelay({ ...f.options, state: structuredClone(f.state) });
+  await assert.rejects(
+    restarted.workflowResult(id, restarted.state.prompts[id]),
+    /TELEGRAM_DELIVERY_REVIEW_REQUIRED/,
+  );
+  assert.equal(result.status, 'DONE');
+  assert.equal(f.writes.length, 0);
+  assert.equal(f.sends.length, 0);
+});
+
+test('Telegram distinguishes unknown task outcome from a native task failure', async () => {
+  const f = fixture();
+  f.relay.gateway = async () => ({
+    data: {
+      workflow: 'task-execution',
+      status: 'FAILED',
+      outcome_known: false,
+      process_status: 'unknown',
+      run_id: `execution-${id}`,
+      task_id: 'one',
+      error: 'EXECUTION_OUTCOME_UNKNOWN',
+    },
+  });
+  const p = (f.state.prompts[id] = { ...prompt, finished: true, workflowPending: true });
+  await f.relay.workflowResult(id, p);
+  assert.ok(f.sends.some((s) => s.payload.text.includes('Outcome: UNKNOWN')));
+  assert.ok(f.sends.every((s) => !s.payload.text.includes('execution failed')));
+  assert.equal(f.writes.length, 0);
+});

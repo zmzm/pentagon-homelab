@@ -85,14 +85,20 @@ export function send(res, status, value) {
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
   res.end(JSON.stringify(value));
 }
-export async function remote(url, token, payload, method = 'POST') {
+export async function remote(
+  url,
+  token,
+  payload,
+  method = 'POST',
+  signal = AbortSignal.timeout(30000),
+) {
   let response;
   try {
     response = await fetch(url, {
       method,
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       body: method === 'GET' ? undefined : JSON.stringify(payload),
-      signal: AbortSignal.timeout(30000),
+      signal,
       redirect: 'error',
     });
     const raw = await bounded(response.body, 131072);

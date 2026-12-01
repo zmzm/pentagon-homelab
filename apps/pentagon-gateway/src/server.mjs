@@ -146,6 +146,9 @@ export function createGateway({ env, policy, execute = executor(env, policy), st
         );
         // Consume durably before awaiting a side effect. A crash cannot replay it.
         record.status = 'CONSUMED';
+        if (tool === 'flowforge.run' && args.workflow === 'task-execution') {
+          record.submission = { request_id: record.id, run_id: `execution-${record.id}` };
+        }
         save(record);
         approved = true;
       }
@@ -172,23 +175,41 @@ export function createGateway({ env, policy, execute = executor(env, policy), st
             expiresAt: record.expiresAt,
             ...(record.decision ? { approved: record.decision.approve } : {}),
             ...(record.outcome ? { outcome: record.outcome } : {}),
+            ...(record.submission ? { submission: record.submission } : {}),
           };
         } else {
-          executed = await execute(tool, args);
+          executed = await execute(tool, args, approved ? load(approvalId).submission : undefined);
         }
       } catch (err) {
-        if (tool !== 'homelab.restartService') {
-          throw err;
+        if (tool === 'flowforge.run' && args.workflow === 'task-execution' && approved) {
+          // A timeout or any post-dispatch processing error cannot establish
+          // rejection. Preserve the deterministic lookup ID without replay.
+          executed = {
+            ...load(approvalId).submission,
+            workflow: 'task-execution',
+            submission_status: 'unknown',
+          };
+        } else {
+          if (tool !== 'homelab.restartService') {
+            throw err;
+          }
+          // The broker response may have been lost after Docker accepted the write.
+          executed = uncertainRestart(args.service);
         }
-        // The broker response may have been lost after Docker accepted the write.
-        executed = uncertainRestart(args.service);
       }
       const result = redact(executed, secrets);
       check(Buffer.byteLength(JSON.stringify(result)) <= 131072, 'OUTPUT_TOO_LARGE', 502);
-      const uncertain = tool === 'homelab.restartService' && result.restart?.status === 'uncertain';
+      const uncertain =
+        (tool === 'homelab.restartService' && result.restart?.status === 'uncertain') ||
+        (tool === 'flowforge.run' && result.submission_status === 'unknown');
       const outcome = {
         success: !uncertain,
-        ...(uncertain ? { error: 'RESTART_UNCERTAIN' } : {}),
+        ...(uncertain
+          ? {
+              error:
+                tool === 'flowforge.run' ? 'EXECUTION_SUBMISSION_UNCERTAIN' : 'RESTART_UNCERTAIN',
+            }
+          : {}),
         data: result,
       };
       if (uncertain) {
@@ -255,7 +276,8 @@ export function createGateway({ env, policy, execute = executor(env, policy), st
         const record = load(match[1]);
         if (req.method === 'GET' && match[2] === '/workflow') {
           check(
-            record.tool === 'flowforge.run' && record.outcome?.data?.run_id,
+            record.tool === 'flowforge.run' &&
+              (record.outcome?.data?.run_id || record.submission?.run_id),
             'NO_WORKFLOW_RUN',
             404,
           );
@@ -264,7 +286,7 @@ export function createGateway({ env, policy, execute = executor(env, policy), st
             200,
             await invoke(
               'flowforge.getRun',
-              { run_id: record.outcome.data.run_id },
+              { run_id: record.outcome?.data?.run_id || record.submission.run_id },
               record.context,
             ),
           );

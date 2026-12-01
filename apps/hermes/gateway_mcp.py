@@ -144,7 +144,9 @@ def flowforge_list_tasks(session_id: str, user_request: str):
 
 @mcp.tool()
 def flowforge_get_run(run_id: str, session_id: str, user_request: str):
-    """Read planning or production execution status; execution IDs start with execution-. Do not repeatedly poll in a tight loop."""
+    """Read planning or native FlowForge execution status/result; execution IDs start with execution-.
+    outcome_known=false means the task outcome is unconfirmed; never resubmit to resolve it.
+    Do not repeatedly poll in a tight loop."""
     return call(f"/flowforge/runs/{urllib.parse.quote(run_id, safe='')}", session_id, user_request)
 
 

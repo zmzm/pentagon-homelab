@@ -155,7 +155,7 @@ export function operation(tool, args, policy) {
   return tool === 'homelab.restartService' ? policy.services[args.service].restart : 'READ';
 }
 export function executor(env, policy) {
-  return async (tool, args) => {
+  return async (tool, args, submission) => {
     if (tool === 'knowledge.search') {
       check(env.KNOWLEDGE_CLI, 'KNOWLEDGE_NOT_CONFIGURED', 503);
       const project = args.project || 'default';
@@ -285,8 +285,30 @@ export function executor(env, policy) {
       const url = execution ? env.FLOWFORGE_EXECUTION_URL : env.FLOWFORGE_URL;
       const token = execution ? env.FLOWFORGE_EXECUTION_TOKEN : env.FLOWFORGE_TOKEN;
       check(url && token, execution ? 'EXECUTION_NOT_CONFIGURED' : 'FLOWFORGE_NOT_CONFIGURED', 503);
-      const result = await remote(url + '/run', token, args);
+      // One absolute budget for capability check and submission together.
+      const signal = AbortSignal.timeout(30000);
+      if (execution) {
+        check(submission?.request_id, 'EXECUTION_CLAIM_REQUIRED', 503);
+        // Verify the receiver before sending a write. Never silently fall back
+        // to the old non-idempotent executor.
+        const health = await remote(url + '/health', token, undefined, 'GET', signal);
+        check(health.api_version === 2, 'EXECUTION_API_INCOMPATIBLE', 503);
+      }
+      const result = await remote(
+        url + '/run',
+        token,
+        execution ? { ...args, request_id: submission.request_id } : args,
+        'POST',
+        signal,
+      );
       check(result.success === true, 'WORKFLOW_FAILED', 502);
+      if (execution) {
+        check(
+          result.run_id === `execution-${submission.request_id}`,
+          'INVALID_EXECUTION_RESPONSE',
+          502,
+        );
+      }
       return result;
     }
     return remote(`${env.BROKER_URL}/execute`, env.BROKER_TOKEN, { tool, arguments: args });

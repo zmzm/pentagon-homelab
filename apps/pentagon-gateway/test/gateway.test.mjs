@@ -982,7 +982,11 @@ test('execution dispatch uses its independent internal service and token', async
     received.push({ path: req.url, token: req.headers.authorization, body });
     res.setHeader('content-type', 'application/json');
     res.end(
-      JSON.stringify({ success: true, run_id: 'execution-12345678-1234-1234-1234-123456789abc' }),
+      JSON.stringify({
+        success: true,
+        api_version: 2,
+        run_id: 'execution-12345678-1234-1234-1234-123456789abc',
+      }),
     );
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -994,18 +998,124 @@ test('execution dispatch uses its independent internal service and token', async
     },
     policy,
   );
-  await execute('flowforge.run', {
-    workflow: 'task-execution',
-    input: { project: 'mentory', task_id: 'one', task_sha256: 'a'.repeat(64), fresh_session: true },
-  });
+  await assert.rejects(
+    execute('flowforge.run', {
+      workflow: 'task-execution',
+      input: {},
+    }),
+    /EXECUTION_CLAIM_REQUIRED/,
+  );
+  await execute(
+    'flowforge.run',
+    {
+      workflow: 'task-execution',
+      input: {
+        project: 'mentory',
+        task_id: 'one',
+        task_sha256: 'a'.repeat(64),
+        fresh_session: true,
+      },
+    },
+    { request_id: '12345678-1234-1234-1234-123456789abc' },
+  );
   await execute('flowforge.getRun', { run_id: 'execution-12345678-1234-1234-1234-123456789abc' });
   assert.deepEqual(
     received.map((x) => x.token),
-    ['Bearer execution-token', 'Bearer execution-token'],
+    ['Bearer execution-token', 'Bearer execution-token', 'Bearer execution-token'],
   );
   assert.deepEqual(
     received.map((x) => x.path),
-    ['/run', '/runs/execution-12345678-1234-1234-1234-123456789abc'],
+    ['/health', '/run', '/runs/execution-12345678-1234-1234-1234-123456789abc'],
   );
-  assert.equal(JSON.parse(received[0].body).input.fresh_session, true);
+  assert.equal(JSON.parse(received[1].body).input.fresh_session, true);
+  assert.equal(JSON.parse(received[1].body).request_id, '12345678-1234-1234-1234-123456789abc');
+});
+
+test('execution lost response retains consumed claim and deterministic read identity without replay', async (t) => {
+  const configured = { ...policy, workflows: { 'task-execution': { permission: 'CONFIRM' } } };
+  let dispatches = 0;
+  const f = await fixture(
+    t,
+    async (tool, args, submission) => {
+      if (tool === 'flowforge.getRun') {
+        return { run_id: args.run_id, workflow: 'task-execution', status: 'DONE' };
+      }
+      dispatches++;
+      const stored = JSON.parse(readFileSync(`${state}/approvals/${submission.request_id}.json`));
+      assert.equal(stored.status, 'CONSUMED');
+      assert.equal(stored.submission.run_id, `execution-${stored.id}`);
+      assert.ok(readFileSync(`${state}/audit.jsonl`, 'utf8').includes('execution_started'));
+      throw new Error('lost response after acceptance');
+    },
+    configured,
+  );
+  const state = f.state;
+  const proposed = await f.request('/flowforge/run', {
+    method: 'POST',
+    data: {
+      workflow: 'task-execution',
+      input: { project: 'mentory', task_id: 'one', task_sha256: 'a'.repeat(64) },
+    },
+  });
+  const id = proposed.data.approvalId;
+  await f.request(`/approvals/${id}`, {
+    admin: true,
+    method: 'POST',
+    data: { approve: true, operator: 'fixture' },
+  });
+  const response = await f.request(`/approvals/${id}/execute`, {
+    admin: true,
+    method: 'POST',
+    data: {},
+  });
+  assert.equal(response.data.error, 'EXECUTION_SUBMISSION_UNCERTAIN');
+  assert.equal(response.data.data.run_id, `execution-${id}`);
+  assert.equal((await f.request(`/approvals/${id}`, { admin: true })).data.status, 'UNCERTAIN');
+  assert.equal(
+    (await f.request(`/approvals/${id}/workflow`, { admin: true })).data.data.status,
+    'DONE',
+  );
+  assert.equal(
+    (await f.request(`/approvals/${id}/execute`, { admin: true, method: 'POST', data: {} })).status,
+    403,
+  );
+  assert.equal(dispatches, 1);
+  // Crash after consuming but before saving an outcome still permits read-only lookup.
+  const path = `${state}/approvals/${id}.json`;
+  const stored = JSON.parse(readFileSync(path));
+  delete stored.outcome;
+  stored.status = 'CONSUMED';
+  writeFileSync(path, JSON.stringify(stored));
+  assert.equal(
+    (await f.request(`/approvals/${id}/workflow`, { admin: true })).data.data.status,
+    'DONE',
+  );
+  assert.equal(dispatches, 1);
+});
+
+test('execution client refuses old service capabilities before posting', async (t) => {
+  const methods = [];
+  const server = http.createServer((req, res) => {
+    methods.push(req.method);
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ success: true }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const execute = executor(
+    {
+      FLOWFORGE_EXECUTION_URL: `http://127.0.0.1:${server.address().port}`,
+      FLOWFORGE_EXECUTION_TOKEN: 'fixture',
+    },
+    policy,
+  );
+  await assert.rejects(
+    execute(
+      'flowforge.run',
+      { workflow: 'task-execution', input: {} },
+      { request_id: '12345678-1234-1234-1234-123456789abc' },
+    ),
+    /EXECUTION_API_INCOMPATIBLE/,
+  );
+  assert.deepEqual(methods, ['GET']);
 });
