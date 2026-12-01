@@ -1,4 +1,4 @@
-import { requestSummary, argumentRows } from './matrix-approval-messages.mjs';
+import { requestSummary, argumentRows } from './approval-messages.mjs';
 
 const escape = (value) =>
   String(value).replace(

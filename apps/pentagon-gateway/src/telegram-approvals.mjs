@@ -10,8 +10,8 @@ import {
 import { pathToFileURL } from 'node:url';
 import { check } from './common.mjs';
 import { jsonClient } from './approval-relay-http.mjs';
-import { ApprovalRelay } from './matrix-approvals.mjs';
-import { workflowDelivery, workflowFallback, planNames } from './matrix-approval-messages.mjs';
+import { ApprovalRelay } from './approval-relay.mjs';
+import { workflowDelivery, workflowFallback, planNames } from './approval-messages.mjs';
 import { telegramClient } from './telegram-api.mjs';
 import { telegramApprovalRequest } from './telegram-approval-messages.mjs';
 
@@ -138,8 +138,7 @@ export function telegramDecision(update, chat, users, prompts, now) {
   };
 }
 
-// Reuse the existing stored-action reconciliation/finish logic, while replacing
-// Matrix transport and its transaction-ID retry assumptions entirely.
+// Delivery claims belong exclusively to this Telegram relay state.
 export class TelegramApprovalRelay extends ApprovalRelay {
   constructor({ telegram, chat, ...options }) {
     super(options);
