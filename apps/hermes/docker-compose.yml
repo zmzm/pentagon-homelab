@@ -96,6 +96,7 @@ services:
       FLOWFORGE_QUEUE: /source/queue/tasks.jsonl
       FLOWFORGE_SOURCE_AGENT_LIBRARY: ${FLOWFORGE_AGENT_LIBRARY_PATH:-/home/pentagon-admin/.config/flowforge/library}
       GLM_API_KEY: ${GLM_API_KEY:?set GLM_API_KEY}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       HOME: /state/home
       XDG_CONFIG_HOME: /state/home/.config
       XDG_DATA_HOME: /state/home/.local/share
@@ -148,6 +149,7 @@ services:
       FLOWFORGE_CONFIG_DIR: ${FLOWFORGE_CONFIG_PATH:-/home/pentagon-admin/.config/flowforge}
       FLOWFORGE_STATE_DIR: ${FLOWFORGE_STATE_PATH:-/home/pentagon-admin/.local/state/flowforge}
       GLM_API_KEY: ${GLM_API_KEY:?set GLM_API_KEY}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       HOME: /state/home
       XDG_CONFIG_HOME: /state/home/.config
       XDG_DATA_HOME: /state/home/.local/share
