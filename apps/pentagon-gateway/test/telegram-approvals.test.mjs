@@ -579,3 +579,21 @@ test('Telegram distinguishes unknown task outcome from a native task failure', a
   assert.ok(f.sends.every((s) => !s.payload.text.includes('execution failed')));
   assert.equal(f.writes.length, 0);
 });
+
+test('Telegram does not poll a FlowForge request explicitly rejected before acceptance', async () => {
+  const f = fixture();
+  f.record.tool = 'flowforge.run';
+  f.record.arguments = { workflow: 'task-execution' };
+  f.record.status = 'FAILED';
+  f.record.submission = { run_id: `execution-${id}`, status: 'rejected' };
+  f.record.outcome = { success: false, error: 'EXECUTION_REQUEST_REJECTED' };
+  const p = (f.state.prompts[id] = {
+    ...prompt,
+    decision: { approve: true },
+    executionAttempted: true,
+  });
+  await f.relay.reconcile(id, p);
+  assert.equal(p.finished, true);
+  assert.ok(!p.workflowPending);
+  assert.equal(f.writes.length, 0);
+});

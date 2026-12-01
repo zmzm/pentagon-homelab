@@ -247,7 +247,9 @@ export function compactApprovalResult(id, record) {
       reference,
     ]);
   }
-  const runId = record.outcome?.data?.run_id || record.submission?.run_id;
+  const runId =
+    record.outcome?.data?.run_id ||
+    (record.submission?.status !== 'rejected' && record.submission?.run_id);
   if (record.tool === 'flowforge.run' && runId && record.arguments?.workflow === 'task-execution') {
     const unknown = record.status !== 'DONE';
     return compactMessage(

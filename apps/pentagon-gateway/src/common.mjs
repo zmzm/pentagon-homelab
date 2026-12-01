@@ -102,7 +102,12 @@ export async function remote(
       redirect: 'error',
     });
     const raw = await bounded(response.body, 131072);
-    check(response.ok, 'UPSTREAM_FAILED', 502);
+    if (!response.ok) {
+      const error = new Failure('UPSTREAM_FAILED', 502);
+      // Transport evidence only; never expose or log an arbitrary error body.
+      error.upstreamStatus = response.status;
+      throw error;
+    }
     return JSON.parse(raw.toString());
   } catch (e) {
     if (e instanceof Failure) {

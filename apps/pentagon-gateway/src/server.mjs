@@ -181,6 +181,17 @@ export function createGateway({ env, policy, execute = executor(env, policy), st
           executed = await execute(tool, args, approved ? load(approvalId).submission : undefined);
         }
       } catch (err) {
+        if (
+          tool === 'flowforge.run' &&
+          args.workflow === 'task-execution' &&
+          approved &&
+          err.executionRejected
+        ) {
+          const record = load(approvalId);
+          record.submission.status = 'rejected';
+          save(record);
+          throw err;
+        }
         if (tool === 'flowforge.run' && args.workflow === 'task-execution' && approved) {
           // A timeout or any post-dispatch processing error cannot establish
           // rejection. Preserve the deterministic lookup ID without replay.
@@ -277,7 +288,8 @@ export function createGateway({ env, policy, execute = executor(env, policy), st
         if (req.method === 'GET' && match[2] === '/workflow') {
           check(
             record.tool === 'flowforge.run' &&
-              (record.outcome?.data?.run_id || record.submission?.run_id),
+              (record.outcome?.data?.run_id ||
+                (record.submission?.status !== 'rejected' && record.submission?.run_id)),
             'NO_WORKFLOW_RUN',
             404,
           );

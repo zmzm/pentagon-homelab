@@ -1119,3 +1119,73 @@ test('execution client refuses old service capabilities before posting', async (
   );
   assert.deepEqual(methods, ['GET']);
 });
+
+test('FlowForge explicit rejection and uncertain 5xx have distinct durable outcomes', async (t) => {
+  for (const upstreamStatus of [409, 503]) {
+    await t.test(String(upstreamStatus), async (t) => {
+      let posts = 0;
+      const backend = http.createServer((req, res) => {
+        res.setHeader('content-type', 'application/json');
+        if (req.url === '/health') {
+          res.end(JSON.stringify({ api_version: 2 }));
+          return;
+        }
+        posts++;
+        res.statusCode = upstreamStatus;
+        res.end(JSON.stringify({ error: 'PRIVATE_UPSTREAM_TEXT_MUST_NOT_LEAK' }));
+      });
+      await new Promise((resolve) => backend.listen(0, '127.0.0.1', resolve));
+      t.after(() => new Promise((resolve) => backend.close(resolve)));
+      const configured = { ...policy, workflows: { 'task-execution': { permission: 'CONFIRM' } } };
+      const execute = executor(
+        {
+          FLOWFORGE_EXECUTION_URL: `http://127.0.0.1:${backend.address().port}`,
+          FLOWFORGE_EXECUTION_TOKEN: 'fixture',
+        },
+        configured,
+      );
+      const { request, state } = await fixture(t, execute, configured);
+      const proposed = await request('/flowforge/run', {
+        method: 'POST',
+        data: {
+          workflow: 'task-execution',
+          input: { project: 'mentory', task_id: 'one', task_sha256: 'a'.repeat(64) },
+        },
+      });
+      const approval = proposed.data.approvalId;
+      await request(`/approvals/${approval}`, {
+        admin: true,
+        method: 'POST',
+        data: { approve: true, operator: 'fixture' },
+      });
+      const result = await request(`/approvals/${approval}/execute`, {
+        admin: true,
+        method: 'POST',
+        data: {},
+      });
+      const stored = JSON.parse(readFileSync(`${state}/approvals/${approval}.json`));
+      if (upstreamStatus === 409) {
+        assert.equal(result.status, 409);
+        assert.equal(result.data.error, 'EXECUTION_REQUEST_REJECTED');
+        assert.equal(stored.status, 'FAILED');
+        assert.equal(stored.submission.status, 'rejected');
+        assert.equal(
+          (await request(`/approvals/${approval}/workflow`, { admin: true })).status,
+          404,
+        );
+      } else {
+        assert.equal(result.data.error, 'EXECUTION_SUBMISSION_UNCERTAIN');
+        assert.equal(stored.status, 'UNCERTAIN');
+        assert.equal(stored.submission.run_id, `execution-${approval}`);
+      }
+      assert.equal(
+        (await request(`/approvals/${approval}/execute`, { admin: true, method: 'POST', data: {} }))
+          .status,
+        403,
+      );
+      assert.equal(posts, 1);
+      assert.ok(!JSON.stringify(result.data).includes('PRIVATE_UPSTREAM_TEXT'));
+      assert.ok(!readFileSync(`${state}/audit.jsonl`, 'utf8').includes('PRIVATE_UPSTREAM_TEXT'));
+    });
+  }
+});

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { check, object, str, remote } from './common.mjs';
+import { check, object, str, remote, Failure } from './common.mjs';
 import { openProjectVault, citeProjectResults } from './project-vault.mjs';
 const exec = promisify(execFile);
 const levels = ['AUTO_SAFE', 'CONFIRM', 'DENY'];
@@ -288,19 +288,35 @@ export function executor(env, policy) {
       // One absolute budget for capability check and submission together.
       const signal = AbortSignal.timeout(30000);
       if (execution) {
-        check(submission?.request_id, 'EXECUTION_CLAIM_REQUIRED', 503);
-        // Verify the receiver before sending a write. Never silently fall back
-        // to the old non-idempotent executor.
-        const health = await remote(url + '/health', token, undefined, 'GET', signal);
-        check(health.api_version === 2, 'EXECUTION_API_INCOMPATIBLE', 503);
+        try {
+          check(submission?.request_id, 'EXECUTION_CLAIM_REQUIRED', 503);
+          // Verify before sending a write; never fall back to the old executor.
+          const health = await remote(url + '/health', token, undefined, 'GET', signal);
+          check(health.api_version === 2, 'EXECUTION_API_INCOMPATIBLE', 503);
+        } catch (error) {
+          error.executionRejected = true; // No POST has been attempted.
+          throw error;
+        }
       }
-      const result = await remote(
-        url + '/run',
-        token,
-        execution ? { ...args, request_id: submission.request_id } : args,
-        'POST',
-        signal,
-      );
+      let result;
+      try {
+        result = await remote(
+          url + '/run',
+          token,
+          execution ? { ...args, request_id: submission.request_id } : args,
+          'POST',
+          signal,
+        );
+      } catch (error) {
+        // API 2 contract: these responses reject before acceptance/effects.
+        // 5xx, invalid/lost responses and timeouts remain uncertain.
+        if (execution && [400, 401, 403, 404, 409].includes(error.upstreamStatus)) {
+          const rejected = new Failure('EXECUTION_REQUEST_REJECTED', 409);
+          rejected.executionRejected = true;
+          throw rejected;
+        }
+        throw error;
+      }
       check(result.success === true, 'WORKFLOW_FAILED', 502);
       if (execution) {
         check(
