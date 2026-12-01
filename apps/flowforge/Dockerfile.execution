@@ -8,8 +8,8 @@ ARG PNPM_VERSION=12.23.0
 RUN npm install -g pnpm@${PNPM_VERSION} \
     && pnpm --version
 
-WORKDIR /app
+# The read-only /runner mount must contain FlowForge execution API v2.
+# Lifecycle implementation belongs to that versioned FlowForge checkout.
+WORKDIR /runner
 
-COPY --chown=node:node execution.py ./
-
-CMD ["python3", "execution.py"]
+CMD ["python3", "-m", "flowforge_service"]

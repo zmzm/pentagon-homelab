@@ -141,7 +141,8 @@ services:
     stop_grace_period: 30s
     environment:
       FLOWFORGE_EXECUTION_TOKEN: ${FLOWFORGE_EXECUTION_TOKEN:?set an independent execution token}
-      FLOWFORGE_RUNNER_DIR: /runner
+      FLOWFORGE_EXECUTION_STATE: /state
+      FLOWFORGE_EXECUTION_PROJECTS: mentory
       FLOWFORGE_EXECUTION_SERENA: "true"
       KNOWLEDGE_NODE: /usr/local/bin/node
       FLOWFORGE_CONFIG_DIR: ${FLOWFORGE_CONFIG_PATH:-/home/pentagon-admin/.config/flowforge}

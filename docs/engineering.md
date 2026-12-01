@@ -87,7 +87,8 @@ files matched that commit; unrelated local changes were preserved.
 | Docker broker | Narrow authenticated inspect/log/restart integration. [broker.mjs](../apps/pentagon-gateway/src/broker.mjs), [restart.mjs](../apps/pentagon-gateway/src/restart.mjs) | [Restart tests](../apps/pentagon-gateway/test/restart.test.mjs) and gateway broker fixtures |
 | FlowForge adapter | Planning-only wrapper around existing `pipeline_runner.run_selected_task`; source snapshots, run records, private task queue. [adapter.py](../apps/flowforge/adapter.py) | [Adapter guide](../apps/flowforge/README.md), [tests](../apps/flowforge/test_adapter.py), mounted external runner/steps/agent definitions |
 | FlowForge inspector | Read-only registered project/catalog/queue/preflight/sync-preview facade over existing FlowForge readers, separate from planning workers. [inspector.py](../apps/flowforge/inspector.py) | [Inspection guide](../apps/flowforge/README.md#read-only-project-inspector), [tests](../apps/flowforge/test_inspector.py); no write endpoints/model credentials |
-| Matrix relay | Trusted approval-event filtering, stored-action execution request, polling and sanitized result delivery. [matrix-approvals.mjs](../apps/pentagon-gateway/src/matrix-approvals.mjs) | [Approval tests](../apps/pentagon-gateway/test/matrix-approvals.test.mjs), [delivery tests](../apps/pentagon-gateway/test/workflow-delivery.test.mjs) |
+| FlowForge executor | External FlowForge API 2 owns accepted requests/processes; native engine/history owns task execution and outcomes. Homelab owns deployment/client configuration only. | [Ownership map](../apps/flowforge/execution-boundary.md), [compatibility and rollout](../apps/flowforge/README.md#compatible-versions-and-future-rollout); Telegram is the active result transport |
+| Telegram relay | Active trusted approval transport, stored-action reconciliation, polling and sanitized result delivery. [telegram-approvals.mjs](../apps/pentagon-gateway/src/telegram-approvals.mjs) inherits common logic from the historical Matrix module. | [Telegram tests](../apps/pentagon-gateway/test/telegram-approvals.test.mjs); Matrix readers/tests remain historical compatibility |
 | Knowledge Router / projections | Existing external CLI owns ranking/retrieval. [project-vault.mjs](../apps/pentagon-gateway/src/project-vault.mjs) and [homelab-vault.mjs](../apps/pentagon-gateway/src/homelab-vault.mjs) select sources, publish snapshots, translate citations | [Project tests](../apps/pentagon-gateway/test/project-vault.test.mjs), [homelab tests](../apps/pentagon-gateway/test/homelab-vault.test.mjs), external CLI selected by `KNOWLEDGE_CLI` |
 
 [Architecture](../ARCHITECTURE.md), [services](../SERVICES.md),
@@ -164,7 +165,7 @@ durability beyond the host filesystem/storage and preserved volume.
 | `PENDING` → `APPROVED` / `REJECTED` | Approver-authenticated decision; audit before decision save | Relay persists verified event before submitting decision; can reconcile gateway state |
 | `APPROVED` → `CONSUMED` | Gateway synchronously saves claim before awaiting external effect | A second invocation cannot consume it in the same gateway process; do not reset it |
 | `CONSUMED` → `DONE` | Execution returned and final audit/outcome saved | Restart DONE means acknowledgment; workflow DONE here means submission returned, not planning completed |
-| `CONSUMED` → `UNCERTAIN` | Restart acknowledgment/broker response lost | Safe inspection and operator review; no automatic write replay |
+| `CONSUMED` → `UNCERTAIN` | Restart acknowledgment or FlowForge execution submission response unconfirmed | Read retained identity and review; no automatic write replay |
 | `CONSUMED` → `FAILED` | Caught execution/processing failure when failure recording succeeds | Failure may follow an external effect; it is not proof nothing happened |
 | Left `CONSUMED` after interruption | No automatic gateway startup reconciliation | Relay reports uncertainty; operator owns investigation |
 
@@ -180,10 +181,13 @@ and all permitted restarts, with Homepage DENY.
 The relay persists prompt preparation, prompt event ID/controls, decision,
 sync cursor, and `executionAttempted` before the execution HTTP request. A crash
 after that claim but before dispatch can leave gateway APPROVED with no effect;
-the relay chooses no automatic replay and reports uncertainty. A lost run
+the relay chooses no automatic replay and reports uncertainty. A lost planning run
 submission response can leave a real adapter run without a run ID in gateway
-outcome; there is no submission idempotency key or automatic cross-service
+outcome; planning has no submission idempotency key or automatic cross-service
 reconciliation. Check retained adapter/audit evidence before any new request.
+Production execution persists `submission` identity with the consumed approval
+and uses FlowForge API 2 deduplication/native-result reads; see
+[retained execution records](../apps/flowforge/README.md#retained-records-and-migration).
 Gateway expiry is checked again on execution. Relay `EXPIRED` is a reporting
 value, not a persisted gateway approval state.
 

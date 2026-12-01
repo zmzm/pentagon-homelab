@@ -15,10 +15,11 @@
   [gateway](apps/pentagon-gateway/src/server.mjs), which owns tool contracts,
   policy, approvals, and audit. The [broker](apps/pentagon-gateway/src/broker.mjs)
   alone handles Docker for this stack. The
-  [Matrix relay](apps/pentagon-gateway/src/matrix-approvals.mjs) verifies approval
-  events and delivers results. The [FlowForge adapter](apps/flowforge/adapter.py)
-  delegates planning to the existing runner. Its separate execution.py service
-  runs explicitly approved production tasks; keep its writable mounts and token
+  [Telegram relay](apps/pentagon-gateway/src/telegram-approvals.mjs) verifies approval
+  events and delivers results; Matrix code remains historical/shared compatibility.
+  The [FlowForge adapter](apps/flowforge/adapter.py) delegates planning to the existing
+  runner. The separate executor container runs FlowForge's native `flowforge_service`
+  for explicitly approved production tasks; keep its writable mounts and token
   separate from the planner and inspector. Knowledge Router owns retrieval;
   the gateway's `*-vault.mjs` modules select sources and map citations.
 

@@ -227,170 +227,159 @@ no planning request, approval, message or paid model execution was submitted.
 
 ## Approved production execution
 
-`execution.py` is a separate authenticated service, exposed through the existing
-`flowforge_run` tool as `workflow: task-execution`. Unlike task-analysis, it runs
-the production batch engine and may modify Mentory and its real queue. One exact
-`project`, `task_id` and current `task_sha256` are required; arbitrary paths,
-commands, workflow overrides and extra context are rejected. To execute next,
-Hermes resolves the task list's next_task before requesting approval.
+FlowForge owns task execution and native state. `flowforge-execute` remains an
+isolated container, but runs `python3 -m flowforge_service` from the external
+read-only FlowForge checkout. Homelab contains its Dockerfile/Compose configuration
+and gateway client; it no longer implements the supervisor, runner wrapper or
+task outcome tracking. See the [ownership and consumer map](execution-boundary.md).
 
-The gateway requires CONFIRM; the Telegram prompt names repository/queue changes
-and model usage. Existing durable consume-before-execute authorization remains
-unchanged. A separate token and service endpoint keep execution out of the read-only
-planner/inspector. Execution IDs have an `execution-` prefix; existing planning
-UUIDs remain valid. The existing get-run tool and approval result polling route
-to the appropriate service. Execution delivery is a terminal summary, without
-requiring planning attachments. Existing planning delivery records remain readable.
+The path is user → Hermes → gateway approval → FlowForge native execution →
+gateway → **Telegram relay** → user. Matrix is not an active transport; its old
+records/readers are retained for historical compatibility. Telegram currently
+inherits reconciliation and rendering helpers from historically named
+`matrix-approvals.mjs`/`matrix-approval-messages.mjs`; changes there also affect
+the active Telegram path.
 
-The worker delegates to headless_runner.run_batch with Execution and one task.
-It retains normal checkpoints/resume, task outputs, history, source fingerprints,
-timeouts and failure behavior. No retries are introduced. A durable worker claim
-prevents replay; interrupted workers remain failed for review. The service and
-child share a singleton lock; workspace/queue lock files are bind-mounted from
-the host's canonical lock namespace so host CLI workers cannot race this worker.
-
-The supervisor owns one condition-driven reaper thread. It blocks in the worker's
-process wait without holding the submission lock, even when no HTTP requests
-arrive. After exit it preserves `DONE`/`FAILED` records; only a still-`RUNNING`
-record becomes `FAILED` with `EXECUTION_INTERRUPTED_REVIEW_REQUIRED`. Exit codes
-are logged separately and never establish task success. Record reconciliation
-uses the existing file transaction and atomic writer. Completed handles are
-removed before another submission is allowed; reconciliation storage errors
-block further submissions until operator review/restart.
-
-Shutdown rejects new executions, sends SIGTERM to the active worker process
-group, waits up to 15 seconds, then uses SIGKILL if needed. It joins the reaper
-before releasing the singleton lock. The worker still inherits that lock FD to
-fence a replacement supervisor if its parent dies. These changes preserve the
-version-1 records and HTTP fields consumed by gateway polling and retained runs;
-they do not replay interrupted tasks. Tests use disposable local Python workers,
-including zero-exit failure and interruption cases; production acceptance requires
-a separately authorized deployment.
-
-Production queue storage is in the registered project's state directory. The local
-FlowForge tasks.jsonl is a symlink to the same queue. Directory mounts observe
-atomic replacements; the planner receives only a read-only queue mount. Source
-runner/config/library/vault mounts stay read-only; only Mentory, queue/run state
-and the coding index cache are writable to the execution service. No Docker socket
-is added. Serena uses uvx in this service with the Linux workspace path, while
-planning continues to disable Serena. No token or raw execution log is returned
-in a run response.
-
-Execution startup performs no task selection or model request. Use the existing
-read-only task discovery and doctor tools first, then approve the exact execution
-action in Telegram. The executor supplies Linux Serena MCP configuration through
-OpenCode's child environment, rather than loading the project's obsolete macOS
-command. uv and its caches belong to the executor; project OpenCode settings are
-not rewritten. Engine snapshots still load all selected agents' native metadata.
-
-The execution API supervisor runs separately by OS identity from its coding child.
-The supervisor drops the internal API credential before launching UID/GID 1000
-children with no supplementary groups. The container grants only the supervisor
-the ownership/identity/signal capabilities needed for that transition. Coding
-children cannot read the root supervisor's process environment. The executor
-has no Docker socket, gateway token or approval credential.
-
-### Session strategy and execution diagnostics
-
-The existing `task-execution` input additionally accepts `fresh_session`, an
-optional **JSON boolean**. Omitted or `false` keeps the runner's existing session
-behavior. `true` requests `Execution.run_task(..., fresh_session=True)` for one
-explicitly selected **failed** task. Strings, numbers, null and additional
-configuration fields are rejected. Task-analysis rejects this field, including
-false. The service checks failed status both at submission and under the engine
-lease before execution; a changed status/hash is rejected rather than reset.
-The engine retains checkpoint selection and workspace changes. This does not
-reset tasks, change models/permissions, or introduce retries or a recovery workflow.
-
-Example existing tool arguments (the task ID/hash must come from discovery):
+The existing Hermes tool arguments remain unchanged:
 
 ```json
 {
   "workflow": "task-execution",
   "input": {
     "project": "mentory",
-    "task_id": "failed-task-id",
+    "task_id": "explicit-task-id",
     "task_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "fresh_session": true
+    "fresh_session": false
   }
 }
 ```
 
-Telegram and historical Matrix approval prompts state the session strategy even
-when the field is omitted. The gateway stores the entire workflow/input and
-compares canonical arguments, tool, original conversation session, APPROVED state
-and expiry before durably consuming the approval. Thus project, task ID, source
-hash, workflow and session strategy are bound together. Modifying the flag after
-approval fails; the trusted relay executes the stored action. Omitted and explicit
-false have equivalent engine behavior but remain distinct approved JSON payloads.
-Old pending approvals with the omitted field remain valid for their original
-payload. Missing approval creates only a pending review, never execution; invalid,
-expired and consumed approvals cannot dispatch. There is no `task-resume` tool.
+Gateway validates policy, project/task/hash and optional strict boolean, persists
+the exact action/session for approval, and consumes approval before dispatch.
+It also persists `submission:{request_id:<approval UUID>,run_id:execution-<UUID>}`
+before sending. These fields are integration/audit evidence, not task state.
+The internal client checks authenticated `/health` for `api_version:2`, then sends
+the stored UUID as `request_id`. It never falls back to the old executor or retries
+an uncertain write. A matching key/payload returns the existing run in FlowForge;
+the same key with changed payload is rejected.
 
-Submission still returns `success:true`, `status:RUNNING` and a run ID: this means
-accepted, not completed. Read the terminal record using `flowforge_get_run` or
-the relay's normal polling. Schema-version-1 records retain existing fields and
-add optional `fresh_session` and `diagnostics`. Historical records without either
-remain readable. Existing `EXECUTION_PIPELINE_FAILED` remains the pipeline error
-code. Optional diagnostic fields are:
+Lost responses leave gateway `UNCERTAIN` and `EXECUTION_SUBMISSION_UNCERTAIN`,
+with the deterministic ID retained. A crash leaving `CONSUMED` also retains
+`submission`. `/approvals/:id/workflow` and `flowforge_get_run` read that ID;
+neither sends another execution request. A missing run or upstream read error is
+not permission to replay. A capability-check failure before POST or an explicit
+API 2 HTTP 400/401/403/404/409 rejection marks `submission.status:rejected`, without
+polling a nonexistent run. HTTP 5xx and invalid/lost responses remain uncertain;
+arbitrary upstream error bodies are never exposed. Telegram polls the read path and freezes sanitized
+result notices separately; notification failure cannot change the native result.
 
-| Field in `diagnostics` | Evidence and bound |
-| --- | --- |
-| `failed_stage` | Failed RunResult stage mapped to the configured step ID, at most 100 identifier characters; absent when unavailable. |
-| `terminal_category` | `pipeline_failed` for an engine failure result, `worker_exception` for an unexpected service/engine exception, or `execution_rejected` for an incomplete/rejected execution. Never derived from preceding tool errors. |
-| `summary` | Fixed service-owned sentence for that category; no engine/provider error text. |
-| `recent_tool_failure_categories` | Last five structured tool failures, each `permission_denied` or `tool_error`. Context only; recoverable errors can appear on DONE records. |
-| `attempt_id` | Current engine result/run_start identifier, at most 200 identifier characters; absent before an attempt starts. |
-| `session_id` | Current engine result/session event ID, restricted to `ses_`/`ses-` plus at most 96 identifier characters; absent when unavailable. |
+### Native execution and isolation
 
-The engine's current RunResult does **not** supply a typed terminal cause such as
-provider failure, timeout, or invalid completion artifact, nor a sanitized terminal
-summary. Those distinctions remain unavailable through this API. Human error text,
-event ordering, raw logs and tool inputs are not parsed to invent a cause. The
-relay independently bounds/allowlists diagnostic values and uses fixed summaries;
-it never includes raw diagnostic messages or tracebacks in Telegram/Matrix notices.
+FlowForge validates the source hash/path and executable task status both at intake
+and under the native execution lease. It also checks the intake execution-input
+fingerprint before worker dispatch. The source hash binds task bytes, not a frozen
+workspace/library snapshot. API and CLI share `Execution.open/run_task`, native
+workspace → queue → runs locks, preflight, attempt history and checkpoints. Only
+an explicit new approved request can ask the engine to resume failed work; a
+supervisor restart never recovers the queue or re-executes retained requests.
 
-Unexpected exceptions write a structured `execution_worker_exception` event into
-the private per-run worker log. It includes exception class and the last 12 stack
-locations (file basenames, function names and line numbers), excluding exception
-messages, source lines, locals, environment, credentials and request/tool values.
-Engine exceptions are translated before the batch runner can log their raw text;
-batch error callbacks receive a fixed message. Native engine artifact/log storage
-is still owned by FlowForge and is not exposed through this API.
+FlowForge's schema 2 record stores only request/process metadata and the original
+native queue locator. Native attempt start/history carry the request association.
+Read-time result projection uses that history even after a later CLI attempt or
+project reconfiguration. No independent task progress/queue/checkpoint copy exists
+in the service record.
 
-| Worker exit code | Meaning |
-| --- | --- |
-| `0` | DONE persisted, exactly one task completed successfully. |
-| `1` | FAILED persisted: pipeline failure or an expected execution rejection. |
-| `2` | Unexpected exception, including claim/storage failure. A terminal record is persisted when possible; otherwise reconciliation remains authoritative. |
+Keep the executor's writable workspace/queue/run/cache mounts and independent
+`FLOWFORGE_EXECUTION_TOKEN`. The planner retains its private snapshot/queue,
+read-only production sources, planning-only workflow and separate token. No Docker
+socket or approver credential is given to either service, gateway or Hermes.
+The broker alone keeps this stack's Docker access. The root supervisor drops its
+token before spawning UID/GID 1000 workers without supplementary groups; a shared
+singleton descriptor fences a surviving worker. Canonical host lock paths and UID
+1000 are shared with operator CLI. Existing opt-in Linux Serena child configuration
+is retained. No permissions are added to the planner.
 
-Terminal publication completes before worker exit. The supervisor waits/reaps
-before reconciliation and preserves terminal records regardless of process code.
-A zero exit without terminal state still becomes interrupted/review-required;
-a non-zero exit cannot overwrite a persisted DONE. Signals may produce OS exit
-codes outside this mapping. Failure to publish a terminal record never authorizes
-replay. The reaper, singleton fencing, shutdown signals and single-active-execution
-rules from `c7523b8` remain in place.
+### Session strategy and execution diagnostics
 
-Compatibility/rollout: consumers are the Hermes MCP schema, gateway validator and
-executor, execution service's v1 records, Telegram relay and historical Matrix
-renderer. No migration changes approval claims, native Hermes state, queue/history,
-or retained delivery records. Older service readers do not understand a true flag;
-roll out the execution service before allowing new bridge requests. Do not roll
-back the service while fresh-session RUNNING records exist; retain all claims and
-settle active work first. Existing default request/response fields are unchanged.
+Omitted or `false` `fresh_session` preserves native resume behavior. `true` requires
+an explicitly selected failed task and starts its next native session fresh while
+retaining checkpoints and workspace changes. It never resets a queue or changes
+the selected model. Approval still binds the exact JSON arguments and session.
 
-The execution service's `/health` now reports `supports_fresh_session`. It also
-rejects true requests with `FRESH_SESSION_UNSUPPORTED` before record creation or
-worker effects if the mounted engine lacks the explicit keyword interface. The
-configured read-only `/runner` mount must contain the updated FlowForge engine and
-its structured tool-failure helper. A read-only signature inspection of the running
-execution container on 2026-11-28 confirmed the required keyword and RunResult
-fields. This establishes interface availability, not live execution acceptance.
+API responses keep `execution-<uuid>` IDs and RUNNING/DONE/FAILED for existing
+Hermes/relay consumers, with additive `process_status`, `task_status` when available,
+and `outcome_known`. Acceptance, process start and a native attempt are distinct.
+DONE/FAILED with `outcome_known:true` comes from finalized native attempt history.
+Interrupted/unknown process outcomes use compatibility FAILED with
+`outcome_known:false` and review codes: this does **not** prove task failure.
+Telegram explicitly reports an unknown outcome rather than asserting task failure.
+An explicit worker rejection reports `process_status:rejected`, without an attempt.
 
-Deployment prerequisites: preserve the independent tokens, private networks,
-UID/GID isolation, canonical host execution locks and writable mount allowlists.
-After separate deployment authorization and review of active/pending work, rebuild
-only `flowforge-execute`, gateway and `telegram-approvals`, and reload Hermes for
-its bridge/SOUL. Preserve their state volumes. No production restart, real task,
-Telegram event or paid provider call is part of the regression tests here.
+Counts and safe diagnostics are derived at read time. `attempt_id`, `session_id`
+and failed-stage IDs are allowlisted/bounded; pipeline failures retain
+`EXECUTION_PIPELINE_FAILED` and fixed summaries. The native engine has no typed
+terminal cause, so provider/tool error text is not parsed to invent one. New service
+responses do not retain the old optional recent-tool-error buffer or export raw
+logs, exception text, agent prompts or production report bodies. `outputs:{}` keeps
+the existing execution contract; reports remain native FlowForge artifacts.
+Native logs/history and process exit codes are separate evidence. Process exit 0
+alone cannot prove task success, and process interruption cannot override a
+confirmed native result.
+
+### Retained records and migration
+
+Preserve `data/flowforge-execute`, native queues/history/runs, gateway approval/audit,
+Telegram delivery state and Hermes state. No migration deletes or rewrites old
+execution records. FlowForge API 2 reads schema 1 `execution-*.json` archives at
+the same GET endpoint: old DONE/FAILED retains existing results/diagnostics; old
+RUNNING is returned as review-required, with `legacy_status:RUNNING`,
+`process_status:unknown`, `outcome_known:false`. It is not asserted live and the
+stored file stays untouched. Old IDs in gateway outcomes and pending Telegram
+deliveries therefore remain readable. Schema 2 request records must be retained
+for deduplication; native history must be retained for their authoritative results.
+
+Approvals, audits, planning records and frozen delivery snapshots retain their
+formats. Existing pending approvals acquire the internal key only when consumed;
+already consumed claims are never reset or automatically resubmitted. Old claims
+without an accepted ID remain operator-review cases. Unknown/corrupt request
+versions fail closed. No active processes are switched by this code change.
+
+### Compatible versions and future rollout
+
+This client requires FlowForge **execution API 2**, including its request-aware
+native engine and schema 1 archive reader. The exact minimum committed FlowForge
+revision is recorded in [the compatibility pin](execution-version.json). Deploy
+the complete revision (not just the service module); the CLI JSON envelope remains
+version 1 and old native history rows remain valid. The executor image deliberately
+uses the read-only `/runner` source mount, so pin that checkout to the recorded
+revision or a reviewed compatible descendant. `/health` is the runtime capability
+check; it does not prove a task can complete.
+
+Future deployment, requiring separate authorization:
+
+1. Review/drain existing execution and planning processes and pending/consumed
+   approvals; back up all retained stores. Do not copy or reset execution claims.
+2. Select the committed compatible FlowForge checkout, preserve its native paths,
+   UID and shared lock namespace; keep old request/native state mounted. Do not
+   change a source mount underneath an active worker.
+3. Build/recreate only `flowforge-execute` to use the native module. During the
+   cutover pause new approvals: the old gateway omits the required key and is
+   rejected by API 2. The new gateway refuses API 1 before POST.
+4. Build/recreate `pentagon-gateway` and `telegram-approvals`; reload Hermes only
+   if updating its bridge description. Preserve relay offsets, delivery claims,
+   gateway approvals/audit and all tokens. Matrix deployment is not part of this
+   topology. No planner permission expansion or broker change is required.
+5. Verify Compose quietly, API 2 capability, archival/current status reads and
+   safe logs. A real task or Telegram event requires its own authorization.
+
+Rollback cannot replace the API 2 reader with schema 1 `execution.py` while schema
+2 records exist in its store. Keep API 2 available for retained-result reads and
+settle active/uncertain work first. Downgrading gateway does not restore dispatch
+compatibility (old clients have no key). Prefer disabling new submissions over
+resetting claims, restoring stale state or replaying an uncertain request.
+
+Execution behavior tests now belong to FlowForge `tests/test_service.py` and its
+native CLI/engine suites. Homelab checks the gateway approval/uncertainty boundary,
+Telegram no-replay delivery, planner isolation and deployment configuration.
+Local verification proves only those fixtures; no deployment or live acceptance
+is implied.

@@ -1329,10 +1329,12 @@ Failed tasks use existing checkpoint resume behavior. `task-analysis` remains
 planning only. Do not create a second request after APPROVAL_REQUIRED or an
 uncertain response; the trusted relay executes and posts the outcome.
 
-`flowforge-execute` is a separate internal service with its own token and writable
-workspace/queue mounts. Gateway and relay must be rebuilt for its optional new
-workflow and prefixed run IDs; reload Hermes's MCP bridge/SOUL after deployment.
-Existing approval/state versions and planning requests remain compatible.
+`flowforge-execute` runs FlowForge's native execution API 2 with its own token and
+writable workspace/queue mounts. FlowForge owns task/attempt state; gateway owns
+approval and audit; the Telegram relay delivers results. The existing tool arguments
+and prefixed IDs remain compatible. See the
+[version pin and rollout order](../flowforge/README.md#compatible-versions-and-future-rollout)
+before any separately authorized deployment.
 
 For an explicitly requested new OpenCode session on a selected **failed** task,
 the same tool accepts `input.fresh_session=true` (strict JSON boolean). Omit it
@@ -1341,12 +1343,11 @@ workspace edits. The session strategy is displayed in Telegram and bound into
 the exact approved arguments; changing it invalidates approval. Do not set it for
 task-analysis, automatically retry, or create a separate recovery request.
 
-Run status can additionally include bounded `diagnostics` with failed stage,
-terminal category, fixed safe summary, recent tool-error categories and available
-attempt/session IDs. Tool errors are context and may have been recovered; they
-do not determine task success or prove the terminal cause. RUNNING/accepted is
-not completion. Pipeline failures retain `EXECUTION_PIPELINE_FAILED`. The engine
-does not currently expose typed terminal causes. See the
+Run status can include bounded native-attempt diagnostics with failed stage,
+fixed safe summary and attempt/session IDs. `process_status` and `outcome_known`
+separate process evidence from task outcome: `outcome_known:false` requires review,
+never resubmission. RUNNING/accepted is not completion. Pipeline failures retain
+`EXECUTION_PIPELINE_FAILED`; typed provider causes remain unavailable. See the
 [execution API contract](../flowforge/README.md#session-strategy-and-execution-diagnostics)
-for limits, record compatibility, worker exit codes 0/1/2, sanitization and rollout
+for limits, archival record compatibility, sanitization and rollout
 prerequisites. These changes require a separately authorized deployment.
