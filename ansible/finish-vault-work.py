@@ -18,7 +18,7 @@ def run(command, **kwargs):
 
 def main():
     if os.geteuid() != 0:
-        raise SystemExit('Run with sudo so Synapse secrets can be read privately.')
+        raise SystemExit('Run with sudo so service secrets can be read privately.')
     os.umask(0o077)
     password = getpass.getpass('Existing Portainer Vault password (local only): ')
     if not password:
@@ -33,7 +33,7 @@ def main():
         if check.returncode:
             raise SystemExit('Could not unlock the existing Portainer Vault; no new Vault files were created.')
         check = None  # The decrypted content is never written or printed.
-        for service in ('synapse', 'pihole-adapter'):
+        for service in ('pihole-adapter',):
             path = BASE / 'vars' / (service + '.vault.yml')
             if not path.exists():
                 result = run(['python3', '-B', 'import-service-vault.py', service, '--vault-password-file', str(unlock)])
@@ -45,7 +45,7 @@ def main():
             if check.returncode:
                 raise SystemExit('Could not unlock ' + service + ' Vault; existing files were preserved.')
             check = None
-        for playbook, vault in [('matrix-config.yml', 'synapse'), ('pihole-adapter.yml', 'pihole-adapter'), ('portainer.yml', 'portainer')]:
+        for playbook, vault in [('pihole-adapter.yml', 'pihole-adapter'), ('portainer.yml', 'portainer')]:
             recaps = []
             for attempt in range(2):
                 result = run(['ansible-playbook', '-i', str(BASE / 'inventory.ini'), playbook, '-e', '@vars/' + vault + '.vault.yml', '--vault-password-file', str(unlock)])

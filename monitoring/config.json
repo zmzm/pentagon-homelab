@@ -15,17 +15,10 @@
     "portainer",
     "vaultwarden",
     "backrest",
-    "matrix-synapse",
-    "matrix-postgres",
     "cloudflared",
     "watchtower"
   ],
   "http": [
-    {
-      "id": "matrix",
-      "url": "http://127.0.0.1:8008/health",
-      "expected": "OK"
-    },
     {
       "id": "vaultwarden",
       "url": "https://vault.home.arpa/alive",
@@ -41,10 +34,6 @@
   },
   "notification": {
     "type": "journal",
-    "credentials_file": "data/monitoring/matrix.json",
-    "allowed_users": [
-      "@vladjik:pentagonlab.org"
-    ],
     "telegram": {
       "enabled": true,
       "credentials_file": "data/monitoring/telegram.env"
@@ -54,9 +43,5 @@
     "status_file": "/var/lib/homelab-recovery/status.json",
     "maximum_age_hours": 192,
     "maximum_running_minutes": 35
-  },
-  "database_dump": {
-    "path": "data/matrix/database-backup/synapse.dump",
-    "maximum_age_hours": 2
   }
 }

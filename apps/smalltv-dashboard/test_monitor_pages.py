@@ -13,15 +13,14 @@ import server
 def fixture():
     return {'checked_at':datetime.fromtimestamp(1000000,timezone.utc).isoformat(),
             'checks':{'container:caddy':{'level':'ok','message':'TOKEN-secret'},
-                      'http:matrix':{'level':'ok','message':'PRIVATE-log'},
+                      'http:vaultwarden':{'level':'ok','message':'PRIVATE-log'},
                       'backup':{'level':'ok','message':'Latest successful backup is 6.9 hours old'},
-                      'backup:matrix-database':{'level':'ok','message':'Matrix database dump is 0.9 hours old'},
                       'backup:recovery':{'level':'ok','message':'Last successful recovery verification is 31.4 hours old'},
                       'http:unlisted':{'level':'critical','message':'do-not-publish'}},
             'pending':[{'body':'SECRET-ALERT-QUEUE'}]}
 
 
-CONFIG = {'containers':['caddy'],'http':[{'id':'matrix','url':'SECRET-URL'}]}
+CONFIG = {'containers':['caddy'],'http':[{'id':'vaultwarden','url':'SECRET-URL'}]}
 
 
 class MonitorProjectionTests(unittest.TestCase):

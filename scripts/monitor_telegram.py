@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 MAX_PENDING = 100
 MAX_ATTEMPTS = 3
 LABELS = {'disk': 'Disk space', 'backup': 'Backups',
-          'backup:matrix-database': 'Database backup', 'backup:recovery': 'Recovery verification',
+          'backup:recovery': 'Recovery verification',
           'docker': 'Container engine', 'delivery-test': 'TEST delivery'}
 STATUSES = {'queued', 'sending', 'uncertain', 'blocked'}
 SEVERITIES = (('CRITICAL', '🚨', 'Critical'), ('WARNING', '⚠️', 'Warning'),
@@ -146,7 +146,7 @@ def message_text(item):
         lines = [CATEGORY_ICONS[category] + ' ' + html.escape(category)
                  + (f' × {count}' if count > 1 else '') for category, count in entries]
         parts.extend(['', heading, '<blockquote>' + '\n'.join(lines) + '</blockquote>'])
-    parts.extend(['', '📋 <i>Details in Matrix or the local journal.</i>',
+    parts.extend(['', '📋 <i>Details in the local journal.</i>',
                   '<tg-spoiler>Reference: ' + html.escape(item['id']) + '</tg-spoiler>'])
     text = '\n'.join(parts)
     if len(text.encode('utf-16-le')) // 2 > 4096:
@@ -197,7 +197,7 @@ def valid_summary(value):
 def enqueue(state, messages, checks, now):
     if messages:
         if len(state['pending']) >= MAX_PENDING:
-            raise QueueFull('Telegram queue full; Matrix remains available')
+            raise QueueFull('Telegram queue full; inspect the local journal')
         projected = summary(messages)
         if not valid_summary(projected):
             raise ValueError('Invalid Telegram summary')

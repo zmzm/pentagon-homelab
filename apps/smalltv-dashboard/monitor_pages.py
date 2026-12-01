@@ -4,7 +4,7 @@ import math
 from pathlib import Path
 
 LEVELS = {'ok','warning','critical','unknown'}
-BACKUP_KEYS = ('backup','backup:matrix-database','backup:recovery')
+BACKUP_KEYS = ('backup','backup:recovery')
 
 
 def read_summary(path):
@@ -73,7 +73,7 @@ def pages(data, now):
     main = '--' if age is None else (f'{age:.1f}h' if age<99.95 else f'{age/24:.0f}d' if age<24000 else '>999d')
     short = {'ok':'OK','warning':'WARN','critical':'FAIL','unknown':'--'}
     backup = dict(title='BACKUPS',main=main,label='LAST GOOD BACKUP',
-                  left='DB '+short[backups['backup:matrix-database']['level']],
+                  left='JOB '+short[backups['backup']['level']],
                   right='TEST '+short[backups['backup:recovery']['level']],
                   footer='BACKUP CHECKS OK' if not severity else 'CHECK BACKUP STATUS',
                   status=status,level=severity if severity else min(100,(age or 0)/36*100))

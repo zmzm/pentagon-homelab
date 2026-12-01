@@ -248,7 +248,7 @@ class TelegramConfigurationTests(unittest.TestCase):
         self.assertFalse(self.adapter._is_user_authorized_from_message(self.message(654321)))
         self.assertFalse(self.adapter._is_callback_user_authorized('654321'))
 
-    def test_alternate_grants_cannot_expand_telegram_but_matrix_is_unchanged(self):
+    def test_alternate_grants_cannot_expand_telegram(self):
         self.runner.pairing_store = Mock()
         self.runner.pairing_store.is_approved.return_value = True
         with patch.dict(os.environ, {'TELEGRAM_ALLOW_ALL_USERS': 'true',
@@ -256,9 +256,6 @@ class TelegramConfigurationTests(unittest.TestCase):
             source = SessionSource(platform=Platform.TELEGRAM, chat_id='654321',
                                    chat_type='dm', user_id='654321', role_authorized=True)
             self.assertFalse(self.runner._is_user_authorized(source))
-            matrix = SessionSource(platform=Platform.MATRIX, chat_id='!fixture:server',
-                                   chat_type='dm', user_id='@fixture:server')
-            self.assertTrue(self.runner._is_user_authorized(matrix))
 
     def test_allowed_private_callback_still_reaches_native_picker(self):
         self.adapter._handle_model_picker_callback = AsyncMock()

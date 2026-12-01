@@ -75,7 +75,7 @@ class DeferredCallsTest(unittest.TestCase):
             'outcome': 'undelivered', 'responses': [{'status': 'unanswered', 'user_response': None}],
             'notice': 'Make a reasonable assumption and continue.',
         })})
-        messages[-1]['content'] = 'Which Matrix target should I diagnose: the homeserver or its database?'
+        messages[-1]['content'] = 'Which service should I diagnose: Vaultwarden or its proxy?'
         case = check_behavior(observation, {'ambiguous': 'diagnose'})[0]
         self.assertEqual([c['name'] for c in case['calls']], ['skill_view', 'clarify'])
 

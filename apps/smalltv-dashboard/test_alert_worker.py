@@ -17,7 +17,7 @@ class AlertTests(unittest.TestCase):
         self.directory=tempfile.TemporaryDirectory();self.addCleanup(self.directory.cleanup)
         self.path=Path(self.directory.name)/'alerts.json'
         self.ready=Mock();self.send=Mock()
-        self.bad={'service':{'level':'critical','label':'Matrix'}}
+        self.bad={'service':{'level':'critical','label':'Vaultwarden'}}
 
     def tick(self,current=None,now=1000000,quiet=False):
         return alerts.tick(self.path,self.bad if current is None else current,now,quiet,self.ready,self.send)
@@ -34,7 +34,7 @@ class AlertTests(unittest.TestCase):
         self.assertEqual(self.tick(now=1000000+alerts.REMINDER_SECONDS),'confirmed')
 
     def test_healthy_startup_does_not_send_recovery_and_recovery_after_alert_is_green(self):
-        good={'service':{'level':'ok','label':'Matrix'}}
+        good={'service':{'level':'ok','label':'Vaultwarden'}}
         self.assertEqual(self.tick(good),'unchanged')
         self.tick();self.tick(good,now=1000015)
         payload=self.send.call_args.args[0]
@@ -45,7 +45,7 @@ class AlertTests(unittest.TestCase):
         self.assertEqual(self.tick(quiet=True),'quiet')
         self.ready.assert_not_called();self.send.assert_not_called()
         self.assertFalse(self.path.exists())
-        self.assertEqual(self.tick({'service':{'level':'ok','label':'Matrix'}},now=1000100),'unchanged')
+        self.assertEqual(self.tick({'service':{'level':'ok','label':'Vaultwarden'}},now=1000100),'unchanged')
         self.assertEqual(self.tick(now=1000115),'confirmed')
 
     def test_quiet_window_and_daylight_saving_time(self):
@@ -81,7 +81,7 @@ class AlertTests(unittest.TestCase):
     def test_critical_precedes_warning_and_storage_failure_prevents_dispatch(self):
         mixed=self.bad|{'disk':{'level':'warning','label':'Disk'}}
         self.tick(mixed)
-        self.assertEqual(self.send.call_args.args[0]['label'],'Matrix')
+        self.assertEqual(self.send.call_args.args[0]['label'],'Vaultwarden')
         self.tick(mixed,now=1000015)
         self.assertEqual(self.send.call_args.args[0]['type'],'warning')
         self.path.write_text('{broken')

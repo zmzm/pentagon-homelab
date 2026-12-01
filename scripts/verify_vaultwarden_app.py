@@ -7,9 +7,13 @@ import subprocess
 import time
 import uuid
 from recovery_safety import require_private_restore
-from verify_matrix_db import run
 
 ROOT = Path(__file__).resolve().parents[1]
+CLIENT_IMAGE = 'homelab-recovery-client:v1'
+
+
+def run(command, **kwargs):
+    return subprocess.run(command, check=True, timeout=180, capture_output=True, **kwargs)
 
 
 def verify(restored):
@@ -32,7 +36,8 @@ def verify(restored):
         settings.write_text(json.dumps(config))
         settings.chmod(0o600)
     image = run(['docker', 'inspect', 'vaultwarden', '--format', '{{.Image}}'], text=True).stdout.strip()
-    client_image = run(['docker', 'inspect', 'matrix-synapse', '--format', '{{.Image}}'], text=True).stdout.strip()
+    # Provision this independent Python/cryptography client image before enabling recovery.
+    run(['docker', 'image', 'inspect', CLIENT_IMAGE])
     name = 'vaultwarden-restore-test-' + uuid.uuid4().hex[:12]
     try:
         run(['docker', 'run', '--detach', '--name', name, '--network', 'none',
@@ -49,10 +54,10 @@ def verify(restored):
             time.sleep(1)
         else:
             raise RuntimeError('Recovered Vaultwarden did not become healthy')
-        client = run(['docker', 'run', '--rm', '-i', '--network', 'container:' + name,
+        client = run(['docker', 'run', '--rm', '-i', '--pull', 'never', '--network', 'container:' + name,
                       '--label', 'com.centurylinklabs.watchtower.enable=false',
                       '--memory', '256m', '--cpus', '1', '--env', 'HOMELAB_RECOVERY_TEST=1',
-                      '--entrypoint', 'python', client_image, '-B', '-'],
+                      '--entrypoint', 'python3', CLIENT_IMAGE, '-B', '-'],
                      input=(ROOT / 'scripts/vaultwarden_recovery_client.py').read_bytes())
         print(client.stdout.decode().strip(), flush=True)
         assert hashlib.sha256(key.read_bytes()).digest() == before

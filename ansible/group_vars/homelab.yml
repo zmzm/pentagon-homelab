@@ -44,17 +44,12 @@ homelab_directories:
   - path: "{{ homelab_data_path }}/caddy"
   - path: "{{ homelab_data_path }}/cloudflared"
   - path: "{{ homelab_data_path }}/homepage"
-  - path: "{{ homelab_data_path }}/matrix"
   - path: "{{ homelab_data_path }}/pihole"
   - path: "{{ homelab_data_path }}/portainer"
   - path: "{{ homelab_data_path }}/unbound"
   - path: "{{ homelab_data_path }}/vaultwarden"
   - path: "{{ homelab_data_path }}/backrest"
   - path: "{{ homelab_data_path }}/monitoring"
-    owner: root
-    group: root
-    mode: '0700'
-  - path: "{{ homelab_data_path }}/matrix/database-backup"
     owner: root
     group: root
     mode: '0700'
@@ -71,6 +66,5 @@ homelab_compose_apps:
   - portainer
   - vaultwarden
   - backrest
-  - matrix
   - cloudflared
   - watchtower

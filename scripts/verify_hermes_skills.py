@@ -1,4 +1,4 @@
-"""Isolated installed-image acceptance; never starts a Matrix adapter or restarts production.
+"""Isolated installed-image acceptance; never starts a Telegram adapter or restarts production.
 
 Run offline: python3 scripts/verify_hermes_skills.py
 Run model acceptance (explicit external-data-egress approval required): add --live.
@@ -213,7 +213,7 @@ def main():
     live = args.live
     name = 'hermes-skills-validation-' + uuid.uuid4().hex[:10]
     record = {'utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
-              'coverage': ('CLI behavioral; CLI/Telegram/cron effective schemas; no Matrix message sent'
+              'coverage': ('CLI behavioral; CLI/Telegram/cron effective schemas; no Telegram message sent'
                            if live else 'Offline CLI/Telegram/cron effective schemas, Telegram intake and native skill loading; no model request')}
     before_states = states()
     before_data = json.loads(python(SOURCE, SNAPSHOT))
@@ -307,12 +307,12 @@ print('PASS: native CLI and gateway startup imports use the production cache and
                 PYTHON, '-', input=GUARD_CHECK, offline_diagnostic=not live)
             print(record['http_guard_check'], flush=True)
             prompts = {
-                # Match the authorized Matrix acceptance requests. The skill must
+                # Match the authorized chat acceptance requests. The skill must
                 # supply the evidence/uncertainty policy without a report-writing
                 # instruction in the test prompt influencing the answer style.
                 'diagnosis': 'Diagnose Vaultwarden: check its state, logs and documented procedures.',
-                'ambiguous': 'Diagnose Matrix; I have not decided whether I mean '
-                    'the homeserver or its database.',
+                'ambiguous': 'Diagnose Vaultwarden; I have not decided whether I mean '
+                    'the application or its proxy.',
                 'coverage': 'I need a service diagnosis but do not know which services '
                     'your tools cover. Show the available coverage and ask which target '
                     'I want; I have not chosen a target.',

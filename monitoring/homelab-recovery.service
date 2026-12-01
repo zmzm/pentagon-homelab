@@ -1,5 +1,5 @@
 [Unit]
-Description=Isolated backup and Synapse recovery verification
+Description=Isolated backup and Vaultwarden recovery verification
 After=docker.service
 Requires=docker.service
 

@@ -37,7 +37,7 @@ def observations(data,now):
         for name,level in data[group].items():
             safe = re.sub(r'[^A-Za-z0-9_.-]','_',name)[:32]
             result[group+':'+safe]={'level':level,'label':safe+(' health' if group=='http' else '')}
-    names = {'backup':'Backups','backup:matrix-database':'Database backup','backup:recovery':'Restore test'}
+    names = {'backup':'Backups','backup:recovery':'Restore test'}
     for key,name in names.items():result[key]={'level':data['backups'][key]['level'],'label':name}
     return result
 

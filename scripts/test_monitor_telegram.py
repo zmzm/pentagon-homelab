@@ -1,4 +1,4 @@
-"""Offline delivery/recovery checks. No real Telegram, Matrix or Docker calls."""
+"""Offline delivery/recovery checks. No real Telegram or Docker calls."""
 import contextlib
 import io
 import json
@@ -307,13 +307,11 @@ class MonitorIntegration(unittest.TestCase):
             send.assert_not_called()
             self.assertEqual(telegram.load_state(root / 'telegram.json', CONFIG)['checks'], state['checks'])
 
-    def test_alert_reminder_and_recovery_use_separate_queue_with_matrix_fallback(self):
+    def test_alert_reminder_and_recovery_use_telegram_queue(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             config = {'reminder_hours': 6, 'notification': {
-                'type': 'matrix', 'credentials_file': 'matrix.json', 'telegram': CONFIG}}
-            (root / 'matrix.json').write_text('{}')
-            (root / 'matrix.json').chmod(0o600)
+                'type': 'journal', 'telegram': CONFIG}}
             (root / CONFIG['credentials_file']).write_text(json.dumps({'bot_token': TOKEN}))
             (root / CONFIG['credentials_file']).chmod(0o600)
             problem = {'disk': {'level': 'critical', 'message': 'PRIVATE ' + TOKEN}}
@@ -322,11 +320,9 @@ class MonitorIntegration(unittest.TestCase):
             with patch.object(monitor, 'ROOT', root), contextlib.redirect_stdout(output), \
                  patch.object(monitor, 'collect', side_effect=[problem, problem, problem, recovery]), \
                  patch.object(monitor.time, 'time', side_effect=[1000, 1001, 23000, 23001]), \
-                 patch.object(monitor, 'send_matrix') as matrix, \
                  patch.object(telegram, 'send', return_value=('confirmed', 0)) as send:
                 for _ in range(4):
                     self.assertEqual(monitor.run_monitor(config, root), 0)
-            self.assertEqual(matrix.call_count, 3)
             self.assertEqual(send.call_count, 3)
             self.assertIn('✅ <b>Recovered', send.call_args.args[2])
             self.assertIn('💾 Disk space', send.call_args.args[2])
@@ -347,33 +343,28 @@ class MonitorIntegration(unittest.TestCase):
             with patch.object(monitor, 'ROOT', root), contextlib.redirect_stdout(io.StringIO()), \
                  patch.object(monitor, 'collect', side_effect=[problem, problem, recovery]), \
                  patch.object(monitor.time, 'time', side_effect=[1000, 1001, 1002]), \
-                 patch.object(monitor, 'send_matrix') as matrix, \
                  patch.object(telegram, 'send', return_value=('confirmed', 0)) as send:
                 for _ in range(3):
                     self.assertEqual(monitor.run_monitor(config, root), 0)
-            matrix.assert_not_called()
             self.assertEqual(send.call_count, 2)
             self.assertEqual(json.loads((root / 'state.json').read_text())['pending'], pending)
             self.assertEqual(json.loads((root / 'telegram.json').read_text())['pending'], [])
 
-    def test_bad_telegram_configuration_does_not_block_matrix_and_logs_no_secret(self):
+    def test_bad_telegram_configuration_keeps_journal_and_logs_no_secret(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / 'matrix.json').write_text('{}')
-            (root / 'matrix.json').chmod(0o600)
             config = {'reminder_hours': 6, 'notification': {
-                'type': 'matrix', 'credentials_file': 'matrix.json',
+                'type': 'journal',
                 'telegram': {**CONFIG, 'chat_id': TOKEN}}}
             output = io.StringIO()
             with patch.object(monitor, 'ROOT', root), contextlib.redirect_stdout(output), \
                  patch.object(monitor, 'collect', return_value={'disk': {'level': 'critical', 'message': 'problem'}}), \
-                 patch.object(monitor, 'send_matrix') as matrix, patch.object(telegram, 'send') as send:
+                 patch.object(telegram, 'send') as send:
                 self.assertEqual(monitor.run_monitor(config, root), 1)
-            matrix.assert_called_once()
             send.assert_not_called()
             self.assertNotIn(TOKEN, output.getvalue())
 
-    def test_legacy_matrix_config_creates_no_telegram_state_or_requests(self):
+    def test_disabled_telegram_creates_no_state_or_requests(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(telegram, 'send') as send:
             self.assertEqual(monitor.telegram_notifications(
                 {'notification': {}}, {}, Path(directory), 1000), 0)
@@ -402,7 +393,7 @@ class MonitorIntegration(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             config_path = root / 'config.json'
-            config_path.write_text(json.dumps({'notification': {'type': 'matrix', 'telegram': CONFIG}}))
+            config_path.write_text(json.dumps({'notification': {'type': 'journal', 'telegram': CONFIG}}))
             state_dir = root / 'unused-state'
             with patch('sys.argv', ['monitor.py', '--check', '--config', str(config_path),
                                     '--state-dir', str(state_dir)]), \
@@ -411,20 +402,6 @@ class MonitorIntegration(unittest.TestCase):
                 self.assertEqual(monitor.main(), 0)
             send.assert_not_called()
             self.assertFalse(state_dir.exists())
-
-    def test_matrix_failure_does_not_prevent_telegram_delivery(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            config = {'reminder_hours': 6, 'notification': {
-                'type': 'matrix', 'credentials_file': 'missing.json', 'telegram': CONFIG}}
-            (root / CONFIG['credentials_file']).write_text(json.dumps({'bot_token': TOKEN}))
-            (root / CONFIG['credentials_file']).chmod(0o600)
-            with patch.object(monitor, 'ROOT', root), contextlib.redirect_stdout(io.StringIO()), \
-                 patch.object(monitor, 'collect', return_value={'disk': {'level': 'critical', 'message': 'problem'}}), \
-                 patch.object(telegram, 'send', return_value=('confirmed', 0)) as send:
-                self.assertEqual(monitor.run_monitor(config, root), 1)
-            send.assert_called_once()
-            self.assertEqual(len(json.loads((root / 'state.json').read_text())['pending']), 1)
 
     def test_overlapping_monitor_invocation_stops_before_checks(self):
         with tempfile.TemporaryDirectory() as directory:

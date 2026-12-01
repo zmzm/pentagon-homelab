@@ -14,13 +14,9 @@
 - name: Require a supported notification configuration
   ansible.builtin.assert:
     that:
-      - homelab_scheduled_monitor_config.notification.type in ['matrix', 'journal']
-      - homelab_scheduled_monitor_config.notification.type == 'matrix' or homelab_scheduled_monitor_config.notification.telegram.enabled | default(false)
-      - homelab_scheduled_monitor_config.notification.type != 'matrix' or homelab_scheduled_monitor_config.notification.credentials_file == 'data/monitoring/matrix.json'
-      - homelab_scheduled_monitor_config.notification.type != 'matrix' or homelab_scheduled_monitor_config.notification.allowed_users | length > 0
-      - homelab_scheduled_monitor_config.database_dump.path == 'data/matrix/database-backup/synapse.dump'
+      - homelab_scheduled_monitor_config.notification.type == 'journal'
       - homelab_scheduled_monitor_config.recovery_test.status_file == '/var/lib/homelab-recovery/status.json'
-    fail_msg: Review the role prerequisites when changing monitoring credential or database dump paths.
+    fail_msg: Review the role prerequisites when changing monitoring credential paths.
 
 - name: Inspect restored notification credentials and Caddy CA
   ansible.builtin.stat:
@@ -28,7 +24,7 @@
     follow: false
   loop:
     - "{{ homelab_data_path }}/monitoring"
-    - "{{ homelab_repo_path }}/{{ homelab_scheduled_monitor_config.notification.credentials_file if homelab_scheduled_monitor_config.notification.type == 'matrix' else homelab_scheduled_monitor_config.notification.telegram.credentials_file }}"
+    - "{{ homelab_repo_path }}/{{ homelab_scheduled_monitor_config.notification.telegram.credentials_file }}"
     - "{{ homelab_homepage_ca_path }}"
     - "{{ homelab_data_path }}/backrest/config/config.json"
     - "{{ homelab_backups_path }}/restic/config"
@@ -66,28 +62,6 @@
       - not (homelab_scheduled_recovery_locks.stat.islnk | default(false))
     fail_msg: Restore the local Restic repository before scheduling recovery verification.
 
-- name: Validate notification credentials without displaying their contents
-  ansible.builtin.command:
-    argv:
-      - /usr/bin/python3
-      - -B
-      - -c
-      - |
-        import json, sys
-        from urllib.parse import urlsplit
-        with open(sys.argv[1]) as source:
-            credentials = json.load(source)
-        assert all(isinstance(credentials.get(key), str) and credentials[key].strip()
-                   for key in ('homeserver', 'room_id', 'access_token'))
-        url = urlsplit(credentials['homeserver'])
-        assert url.scheme == 'https' or (url.scheme == 'http' and url.hostname in ('localhost', '127.0.0.1', '::1'))
-        assert credentials['room_id'].startswith('!')
-      - "{{ homelab_data_path }}/monitoring/matrix.json"
-  changed_when: false
-  check_mode: false
-  no_log: true
-  when: homelab_scheduled_monitor_config.notification.type == 'matrix'
-
 - name: Verify required executables
   ansible.builtin.command:
     argv: "{{ item }}"
@@ -100,31 +74,6 @@
   changed_when: false
   check_mode: false
 
-- name: Inspect the existing Matrix database container
-  community.docker.docker_container_info:
-    name: matrix-postgres
-  register: homelab_scheduled_database
-  no_log: true
-
-- name: Require a running Matrix database before enabling backups
-  ansible.builtin.assert:
-    that:
-      - homelab_scheduled_database.exists
-      - homelab_scheduled_database.container.State.Running | default(false)
-    fail_msg: Restore and start the Matrix PostgreSQL service before installing scheduled jobs.
-
-- name: Inspect the Synapse image used for isolated recovery
-  community.docker.docker_container_info:
-    name: matrix-synapse
-  register: homelab_scheduled_synapse
-  no_log: true
-
-- name: Require installed Synapse before scheduling application recovery
-  ansible.builtin.assert:
-    that:
-      - homelab_scheduled_synapse.exists
-    fail_msg: Restore and deploy Matrix before scheduling application recovery tests.
-
 - name: Inspect Vaultwarden needed by expanded application recovery
   community.docker.docker_container_info:
     name: vaultwarden
@@ -136,6 +85,25 @@
     that: [homelab_scheduled_vaultwarden.exists]
     fail_msg: Deploy Vaultwarden before enabling expanded application recovery tests.
 
+- name: Install the independent recovery client build context
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../scripts/recovery-client/"
+    dest: "{{ homelab_repo_path }}/scripts/recovery-client/"
+    owner: "{{ homelab_owner }}"
+    group: "{{ homelab_group }}"
+    mode: '0644'
+    directory_mode: '0755'
+
+- name: Provision the independent Python client for isolated Vaultwarden recovery
+  community.docker.docker_image:
+    name: homelab-recovery-client
+    tag: v1
+    source: build
+    build:
+      path: "{{ homelab_repo_path }}/scripts/recovery-client"
+      pull: false
+    force_source: false
+
 - name: Inspect managed directories
   ansible.builtin.stat:
     path: "{{ item }}"
@@ -143,7 +111,6 @@
   loop:
     - "{{ homelab_repo_path }}/scripts"
     - "{{ homelab_repo_path }}/monitoring"
-    - "{{ homelab_data_path }}/matrix/database-backup"
     - /var/lib/homelab-monitor
     - /var/lib/homelab-recovery
   register: homelab_scheduled_directories
@@ -176,13 +143,12 @@
     mode: '0700'
   loop:
     - "{{ homelab_data_path }}/monitoring"
-    - "{{ homelab_data_path }}/matrix/database-backup"
     - /var/lib/homelab-monitor
     - /var/lib/homelab-recovery
 
 - name: Restrict restored notification credentials without changing their content
   ansible.builtin.file:
-    path: "{{ homelab_repo_path }}/{{ homelab_scheduled_monitor_config.notification.credentials_file if homelab_scheduled_monitor_config.notification.type == 'matrix' else homelab_scheduled_monitor_config.notification.telegram.credentials_file }}"
+    path: "{{ homelab_repo_path }}/{{ homelab_scheduled_monitor_config.notification.telegram.credentials_file }}"
     owner: root
     group: root
     mode: '0600'
@@ -227,11 +193,6 @@
     - not ansible_check_mode
     - homelab_scheduled_monitor_config.notification.telegram.enabled | default(false)
 
-- name: Inspect the legacy Matrix status timer
-  ansible.builtin.stat:
-    path: /etc/systemd/system/homelab-matrix-status.timer
-  register: homelab_scheduled_matrix_status_timer
-
 - name: Configure and verify the private Telegram command menu
   ansible.builtin.command:
     argv: [/usr/bin/python3, -B, "{{ homelab_repo_path }}/scripts/telegram_status.py", --configure-menu]
@@ -255,17 +216,6 @@
     - not (homelab_scheduled_monitor_config.notification.telegram.enabled | default(false))
     - homelab_scheduled_telegram_status_timer.stat.exists
 
-- name: Disable legacy Matrix commands for Telegram-only monitoring
-  ansible.builtin.systemd_service:
-    name: homelab-matrix-status.timer
-    enabled: false
-    state: stopped
-  when:
-    - homelab_scheduled_monitor_config.notification.type != 'matrix'
-    - homelab_scheduled_matrix_status_timer.stat.exists
-
-# Stage and verify the complete set before replacing any installed unit.
-# In check mode staging is temporary validation only, not a host deployment.
 - name: Validate and install the scheduled job units
   block:
     - name: Create temporary unit validation directory

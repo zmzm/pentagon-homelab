@@ -3,89 +3,17 @@
 import argparse
 import datetime
 import fcntl
-import html
 import json
 import os
-import re
 from pathlib import Path
 import shutil
 import subprocess
 import time
-import urllib.error
 import urllib.request
-import urllib.parse
-import uuid
 
 import monitor_telegram
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-def matrix_request(credentials, method, path, body=None):
-    base = credentials['homeserver'].rstrip('/')
-    url = urllib.parse.urlsplit(base)
-    if url.scheme != 'https' and not (url.scheme == 'http' and url.hostname in ('127.0.0.1', 'localhost', '::1')):
-        raise ValueError('Matrix requires HTTPS or loopback HTTP')
-    if url.username or url.password or url.query or url.fragment:
-        raise ValueError('Invalid Matrix endpoint')
-    request = urllib.request.Request(base + '/_matrix/client/v3' + path,
-        data=json.dumps(body).encode() if body is not None else None,
-        headers={'Authorization': 'Bearer ' + credentials['access_token'],
-                 'Content-Type': 'application/json'}, method=method)
-    with urllib.request.build_opener(NoRedirect()).open(request, timeout=10) as response:
-        return json.load(response)
-
-
-def send_matrix(credentials, item):
-    room = urllib.parse.quote(credentials['room_id'], safe='')
-    # Never send plaintext into a room that has since enabled encryption.
-    try:
-        matrix_request(credentials, 'GET', f'/rooms/{room}/state/m.room.encryption')
-    except urllib.error.HTTPError as error:
-        if error.code != 404 or json.load(error).get('errcode') != 'M_NOT_FOUND':
-            raise
-    else:
-        raise RuntimeError('Alert room is encrypted')
-    matrix_request(credentials, 'PUT', f'/rooms/{room}/send/m.room.message/{item["transaction_id"]}',
-                   matrix_content(item['body']))
-
-
-def matrix_content(body):
-    """Keep readable fallback text and escape all content in rich messages."""
-    styles = {'CRITICAL': ('🚨', '#E53935'), 'WARNING': ('⚠️', '#F9A825'),
-              'RECOVERED': ('✅', '#43A047'), 'OK': ('✅', '#43A047')}
-    plain, rich = [], []
-    for line in body.splitlines():
-        match = re.match(r'^(CRITICAL|WARNING|RECOVERED|OK) \[([^\]]+)\] (.*)$', line)
-        if match:
-            status, key, message = match.groups()
-            emoji, color = styles[status]
-            if key == 'disk':
-                issue = '💾'
-            elif key == 'backup' or key.startswith('backup:'):
-                issue = '🗄️'
-            elif key == 'docker' or key.startswith('container:'):
-                issue = '🐳'
-            elif 'matrix' in key.lower():
-                issue = '💬'
-            elif 'vaultwarden' in key.lower():
-                issue = '🔐'
-            else:
-                issue = '🌐'
-            label = f'{emoji} {status} · {issue} {key}'
-            plain.append(label + '\n' + message)
-            rich.append(f'<span data-mx-color="{color}"><strong>{html.escape(label)}</strong></span>'
-                        + '<br>' + html.escape(message))
-        else:
-            plain.append(line)
-            rich.append(html.escape(line))
-    return {'msgtype': 'm.text', 'body': '\n'.join(plain),
-            'format': 'org.matrix.custom.html', 'formatted_body': '<br>'.join(rich)}
 
 
 def save_state(path, state):
@@ -101,13 +29,6 @@ def save_state(path, state):
         os.fsync(descriptor)
     finally:
         os.close(descriptor)
-
-
-def deliver_pending(state, path, credentials):
-    while state['pending']:
-        send_matrix(credentials, state['pending'][0])
-        state['pending'].pop(0)
-        save_state(path, state)
 
 
 def run(command):
@@ -147,17 +68,6 @@ def backup_status(operations, config, now):
     if status != 'STATUS_SUCCESS':
         return {'level': 'critical', 'message': f'Latest backup did not succeed ({status}); inspect Backrest'}
     return {'level': 'ok', 'message': f'Latest successful backup is {max(age, 0) / 3600:.1f} hours old'}
-
-
-def database_dump_status(config, now):
-    path = ROOT / config['path']
-    if not path.is_file() or path.stat().st_size == 0:
-        return {'level': 'critical', 'message': 'Matrix database dump is missing or empty'}
-    age = now - path.stat().st_mtime
-    if age < -300:
-        return {'level': 'critical', 'message': 'Matrix database dump timestamp is in the future'}
-    level = 'critical' if age > config['maximum_age_hours'] * 3600 else 'ok'
-    return {'level': level, 'message': f'Matrix database dump is {max(age, 0) / 3600:.1f} hours old'}
 
 
 def recovery_status(config, now):
@@ -237,8 +147,6 @@ def collect(config, now):
             body = json.load(response)
         return backup_status(body['operations'], backup, now)
     check('backup', backrest_check)
-    if config.get('database_dump'):
-        check('backup:matrix-database', lambda: database_dump_status(config['database_dump'], now))
     if config.get('recovery_test'):
         check('backup:recovery', lambda: recovery_status(config['recovery_test'], now))
     return results
@@ -290,7 +198,7 @@ def main():
     args = parser.parse_args()
     config = json.loads(args.config.read_text())
     notification = config['notification']
-    if notification['type'] not in ('journal', 'matrix'):
+    if notification['type'] != 'journal':
         raise RuntimeError('Notification delivery is not configured for that type')
     if args.check:
         results = collect(config, time.time())
@@ -304,7 +212,6 @@ def main():
 
 
 def run_monitor(config, state_dir):
-    notification = config['notification']
     now = time.time()
     results = collect(config, now)
     state_file = state_dir / 'state.json'
@@ -319,10 +226,7 @@ def run_monitor(config, state_dir):
     print(f'CHECK {len(results)} checks; {unhealthy} problems; {len(messages)} alert changes/reminders', flush=True)
     stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
     state = {'checked_at': stamp, 'checks': checks, 'pending': saved.get('pending', [])}
-    if messages and notification['type'] == 'matrix':
-        state['pending'].append({'transaction_id': uuid.uuid4().hex,
-                                 'body': 'Homelab alerts — ' + stamp + '\n\n' + '\n'.join(messages)})
-    # Persist the queue before sending. Transaction IDs make ambiguous retries safe.
+    # Preserve the old pending queue for archival; never send it through Telegram.
     save_state(state_file, state)
     failed = 0
     try:
@@ -330,16 +234,6 @@ def run_monitor(config, state_dir):
     except Exception as error:
         print(f'Telegram delivery failed ({type(error).__name__}); retained state requires review', flush=True)
         failed = 1
-    if notification['type'] == 'matrix':
-        try:
-            secret_file = ROOT / notification['credentials_file']
-            if secret_file.stat().st_mode & 0o077:
-                raise PermissionError('Matrix credentials must be private')
-            credentials = json.loads(secret_file.read_text())
-            deliver_pending(state, state_file, credentials)
-        except Exception as error:
-            print(f'Matrix delivery failed ({type(error).__name__}); {len(state["pending"])} batches queued for retry', flush=True)
-            return 1
     # Unhealthy services are reported in alerts; nonzero service exit is reserved
     # for checker/delivery failures, so systemd can distinguish those cases.
     return failed

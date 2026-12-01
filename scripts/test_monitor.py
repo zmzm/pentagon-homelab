@@ -12,61 +12,6 @@ import os
 import monitor
 
 
-class DatabaseDumpHealth(unittest.TestCase):
-    def test_missing_empty_fresh_stale_and_future_dump(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / 'synapse.dump'
-            config = {'path': str(path), 'maximum_age_hours': 2}
-            self.assertEqual(monitor.database_dump_status(config, 10000)['level'], 'critical')
-            path.touch()
-            self.assertEqual(monitor.database_dump_status(config, 10000)['level'], 'critical')
-            path.write_bytes(b'archive')
-            for modified, expected in [(9900, 'ok'), (1000, 'critical'), (11000, 'critical')]:
-                os.utime(path, (modified, modified))
-                self.assertEqual(monitor.database_dump_status(config, 10000)['level'], expected)
-
-
-class MatrixDelivery(unittest.TestCase):
-    def test_failed_delivery_preserves_queue_and_transaction_for_retry(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / 'state.json'
-            state = {'pending': [
-                {'transaction_id': 'stable-id', 'body': 'CRITICAL test'},
-                {'transaction_id': 'recovery-id', 'body': 'RECOVERED test'}]}
-            monitor.save_state(path, state)
-            with patch.object(monitor, 'send_matrix', side_effect=TimeoutError):
-                with self.assertRaises(TimeoutError):
-                    monitor.deliver_pending(state, path, {})
-            self.assertEqual(json.loads(path.read_text()), state)
-            with patch.object(monitor, 'send_matrix') as send:
-                monitor.deliver_pending(state, path, {})
-            self.assertEqual([call.args[1]['transaction_id'] for call in send.call_args_list],
-                             ['stable-id', 'recovery-id'])
-            self.assertEqual(json.loads(path.read_text())['pending'], [])
-
-    def test_encrypted_room_blocks_plaintext(self):
-        with patch.object(monitor, 'matrix_request', return_value={}) as request:
-            with self.assertRaises(RuntimeError):
-                monitor.send_matrix({'room_id': '!room:server'}, {'transaction_id': 'id', 'body': 'test'})
-            self.assertEqual(request.call_count, 1)
-
-    def test_unencrypted_room_sends_with_stable_transaction(self):
-        missing = urllib.error.HTTPError('http://localhost', 404, 'Not found', {},
-                                         io.BytesIO(b'{"errcode":"M_NOT_FOUND"}'))
-        with patch.object(monitor, 'matrix_request', side_effect=[missing, {'event_id': '$event'}]) as request:
-            monitor.send_matrix({'room_id': '!room:server'}, {'transaction_id': 'stable-id', 'body': 'test'})
-            self.assertEqual(request.call_args.args[1], 'PUT')
-            self.assertTrue(request.call_args.args[2].endswith('/stable-id'))
-
-    def test_unexpected_404_does_not_send(self):
-        missing = urllib.error.HTTPError('http://localhost', 404, 'Not found', {},
-                                         io.BytesIO(b'{"errcode":"M_UNKNOWN"}'))
-        with patch.object(monitor, 'matrix_request', side_effect=missing) as request:
-            with self.assertRaises(urllib.error.HTTPError):
-                monitor.send_matrix({'room_id': '!room:server'}, {})
-            self.assertEqual(request.call_count, 1)
-
-
 class BackupAlerts(unittest.TestCase):
     def operation(self, status, start, end=None, **extra):
         return {'operationBackup': {}, 'status': status,

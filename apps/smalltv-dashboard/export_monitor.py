@@ -11,7 +11,6 @@ import tempfile
 LEVELS = {'ok', 'warning', 'critical'}
 AGE_PATTERNS = {
     'backup': r'Latest successful backup is ([0-9]+(?:\.[0-9]+)?) hours old',
-    'backup:matrix-database': r'Matrix database dump is ([0-9]+(?:\.[0-9]+)?) hours old',
     'backup:recovery': r'Last successful recovery verification is ([0-9]+(?:\.[0-9]+)?) hours old',
 }
 

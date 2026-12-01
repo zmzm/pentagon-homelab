@@ -26,7 +26,7 @@ def run_verifier():
     specification = importlib.util.spec_from_file_location('verify_backup', ROOT / 'scripts/verify-backup.py')
     module = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(module)
-    module.main(['--matrix-workflows', '--vaultwarden-app'])
+    module.main(['--vaultwarden-app'])
 
 
 def interrupted(signum, frame):

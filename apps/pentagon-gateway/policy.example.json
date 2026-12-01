@@ -8,10 +8,6 @@
       "container": "caddy",
       "restart": "CONFIRM"
     },
-    "synapse": {
-      "container": "matrix-synapse",
-      "restart": "CONFIRM"
-    },
     "pihole": {
       "container": "pihole",
       "restart": "CONFIRM"
@@ -37,7 +33,9 @@
       "permission": "CONFIRM"
     }
   },
-  "flowforgeReadProjects": ["mentory"],
+  "flowforgeReadProjects": [
+    "mentory"
+  ],
   "projects": {
     "mentory": "/vaults/mentory",
     "default": "/vaults/coding",

@@ -95,7 +95,7 @@ class ModelPolicyTests(unittest.IsolatedAsyncioTestCase):
             'route', SimpleNamespace(**safe), source=self.source, picker=False), model_policy.HELP)
 
     async def test_non_telegram_keeps_native_behavior(self):
-        source = SimpleNamespace(platform=SimpleNamespace(value='matrix'))
+        source = SimpleNamespace(platform=SimpleNamespace(value='cli'))
         self.assertEqual(await self.native._handle_model_command_locked(
             self.event('arbitrary --global', source)), 'handled')
         self.assertEqual(await self.native._commit_model_switch_locked(

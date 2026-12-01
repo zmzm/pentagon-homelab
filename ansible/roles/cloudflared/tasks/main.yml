@@ -33,7 +33,7 @@
   loop_control:
     label: "{{ item.item }}"
 
-- name: Validate saved tunnel identity, credentials and Matrix routing privately
+- name: Validate saved tunnel identity, credentials and routing privately
   ansible.builtin.command:
     argv:
       - /usr/bin/python3
@@ -55,16 +55,10 @@
         assert credentials.get('AccountTag') and isinstance(credentials.get('TunnelSecret'), str)
         assert len(base64.b64decode(credentials['TunnelSecret'], validate=True)) == 32, 'Invalid tunnel secret'
         rules = config['ingress']
-        hostname = urllib.parse.urlsplit(sys.argv[2]).hostname
-        assert hostname and urllib.parse.urlsplit(sys.argv[2]).scheme == 'https'
-        matches = [rule for rule in rules if rule.get('hostname') == hostname]
-        assert len(matches) == 1 and matches[0]['service'] == sys.argv[3] and not matches[0].get('path')
         assert not rules[-1].get('hostname') and not rules[-1].get('path') and rules[-1]['service'] == 'http_status:404'
-        assert config.get('metrics', sys.argv[4]) == sys.argv[4], 'Review conflicting metrics configuration'
+        assert config.get('metrics', sys.argv[2]) == sys.argv[2], 'Review conflicting metrics configuration'
         print(json.dumps({'credentials_file': str(path)}))
       - "{{ homelab_data_path }}/cloudflared"
-      - "{{ homelab_cloudflared_matrix_url }}"
-      - "{{ homelab_cloudflared_matrix_origin }}"
       - "{{ homelab_cloudflared_metrics_address }}"
   register: homelab_cloudflared_recovery
   changed_when: false
@@ -96,19 +90,6 @@
     fail_msg: Review tunnel Compose networking, command, credentials overrides and data mount before deployment.
   vars:
     homelab_cloudflared_service: "{{ (homelab_cloudflared_compose.stdout | from_json).services.cloudflared }}"
-
-- name: Verify the local Matrix origin before reconciling the tunnel
-  ansible.builtin.uri:
-    url: "{{ homelab_cloudflared_matrix_origin }}/health"
-    use_proxy: false
-    status_code: 200
-    return_content: true
-    timeout: 10
-  register: homelab_cloudflared_origin
-  until: homelab_cloudflared_origin.status | default(0) == 200 and homelab_cloudflared_origin.content | default('') | trim == 'OK'
-  retries: 6
-  delay: 5
-  when: not ansible_check_mode
 
 - name: Inspect the installed tunnel image
   community.docker.docker_image_info:
@@ -158,18 +139,6 @@
   no_log: true
   when: not ansible_check_mode or homelab_cloudflared_image_info.images | length > 0
 
-- name: Check which ingress rule matches the Matrix client API
-  ansible.builtin.command:
-    argv: [docker, run, --rm, --network, none, --user, "{{ homelab_cloudflared_uid }}:{{ homelab_cloudflared_gid }}", --mount, "type=bind,src={{ homelab_data_path }}/cloudflared,dst=/etc/cloudflared,readonly", --entrypoint, cloudflared, "{{ homelab_cloudflared_image }}", tunnel, --config, /etc/cloudflared/config.yml, ingress, rule, "{{ homelab_cloudflared_matrix_url }}/_matrix/client/versions"]
-  register: homelab_cloudflared_rule
-  changed_when: false
-  check_mode: false
-  failed_when: >-
-    homelab_cloudflared_rule.rc != 0 or
-    ('service: ' ~ homelab_cloudflared_matrix_origin) not in (homelab_cloudflared_rule.stdout.splitlines() | map('trim') | list)
-  no_log: true
-  when: not ansible_check_mode or homelab_cloudflared_image_info.images | length > 0
-
 - name: Deploy the existing named tunnel from its validated Compose definition
   community.docker.docker_compose_v2:
     project_src: "{{ homelab_apps_path }}/cloudflared"
@@ -194,20 +163,6 @@
   until: homelab_cloudflared_ready.status | default(0) == 200
   retries: 20
   delay: 3
-  when: not ansible_check_mode
-
-- name: Verify public Matrix client access with trusted TLS
-  ansible.builtin.uri:
-    url: "{{ homelab_cloudflared_matrix_url }}/_matrix/client/versions"
-    validate_certs: true
-    follow_redirects: none
-    use_proxy: false
-    status_code: 200
-    timeout: 15
-  register: homelab_cloudflared_matrix
-  until: homelab_cloudflared_matrix.status | default(0) == 200 and homelab_cloudflared_matrix.json.versions | default([]) | length > 0
-  retries: 12
-  delay: 5
   when: not ansible_check_mode
 
 - name: Verify existing additional public routes with trusted TLS

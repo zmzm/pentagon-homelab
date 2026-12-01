@@ -2,7 +2,7 @@
 """Restore the newest Backrest snapshot into private temporary storage and verify it.
 
 Run from any directory with sudo. Credentials stay in the child process environment.
-Optional Matrix checks test database recovery or isolated Synapse startup.
+Optional Vaultwarden checks exercise an isolated restored application.
 """
 import argparse
 import json
@@ -21,9 +21,6 @@ def main(argv=None):
         raise SystemExit('Run with sudo to read Backrest credentials and restore ownership.')
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--usb', action='store_true', help='Test the identified USB repository')
-    parser.add_argument('--matrix-db', action='store_true', help='Also restore the saved PostgreSQL dump into an isolated container')
-    parser.add_argument('--matrix-app', action='store_true', help='Also start restored Synapse with no external network or published ports')
-    parser.add_argument('--matrix-workflows', action='store_true', help='Also test disposable-account login, messaging and media in isolated restored Synapse')
     parser.add_argument('--vaultwarden-app', action='store_true', help='Also start isolated restored Vaultwarden and test a synthetic account and encrypted item')
     args = parser.parse_args(argv)
     config = json.loads((ROOT / 'data/backrest/config/config.json').read_text())
@@ -56,10 +53,6 @@ def main(argv=None):
         restic('restore', snapshot['id'], '--target', target, '--verify')
         restored = Path(target) / 'userdata/homelab'
         required = [
-            'apps/matrix/docker-compose.yml', 'apps/matrix/.env',
-            'data/matrix/synapse/homeserver.yaml',
-            'data/matrix/synapse/pentagonlab.org.signing.key',
-            'data/matrix/postgres/PG_VERSION',
             'data/vaultwarden/data/db.sqlite3',
             'data/cloudflared/config.yml', 'data/backrest/config/config.json',
         ]
@@ -85,17 +78,7 @@ def main(argv=None):
         if args.vaultwarden_app:
             from verify_vaultwarden_app import verify
             verify(restored)
-        if args.matrix_app or args.matrix_workflows:
-            from verify_matrix_app import verify
-            verify(restored, workflows=args.matrix_workflows)
-            print('LIMIT: replacement-host provisioning, real-user encrypted content and external backup recovery are not tested.', flush=True)
-        elif args.matrix_db:
-            from verify_matrix_db import verify
-            verify(restored / 'data/matrix/database-backup/synapse.dump')
-            print('LIMIT: full Synapse application startup and external backup recovery are not tested.', flush=True)
-        else:
-            print('LIMIT: PostgreSQL startup and full application recovery are not tested. '
-                  'Use --matrix-db to also test the database dump.', flush=True)
+        print('LIMIT: replacement-host provisioning and external recovery are not tested.', flush=True)
     print('Temporary restored data removed.', flush=True)
 
 

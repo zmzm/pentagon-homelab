@@ -32,7 +32,7 @@ class TelegramComposeTests(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertNotEqual(self.render({key: ''}).returncode, 0)
 
-    def test_deepseek_is_optional_and_confined_to_hermes(self):
+    def test_deepseek_is_optional_and_confined_to_model_consumers(self):
         for key in ('', 'offline-deepseek-fixture'):
             with self.subTest(configured=bool(key)):
                 result = self.render({'DEEPSEEK_API_KEY': key,
@@ -44,7 +44,7 @@ class TelegramComposeTests(unittest.TestCase):
                 self.assertEqual(env['DEEPSEEK_BASE_URL'], 'https://api.deepseek.com/v1')
                 self.assertEqual(env['GLM_BASE_URL'], 'https://api.z.ai/api/coding/paas/v4')
                 for name, service in services.items():
-                    if name != 'hermes':
+                    if name not in ('hermes', 'flowforge-api', 'flowforge-execute'):
                         self.assertNotIn('DEEPSEEK_API_KEY', service.get('environment', {}))
 
     def test_runtime_authorization_guard_cannot_be_overridden_by_ambient_pythonpath(self):
