@@ -1,7 +1,7 @@
 # Project engineering guide
 
-This guide describes the implementation at homelab revision `a5a74386f0d65f586d924dde68f413d23e44ba62`
-and the documentation-only change introducing this guide. Code, configuration,
+This guide was introduced against homelab revision `a5a74386f0d65f586d924dde68f413d23e44ba62`
+with an initial documentation-only change. Code, configuration,
 and tests establish current behavior; dated acceptance reports establish observations
 in a particular deployment. Updating this guide does not deploy any change.
 
@@ -10,31 +10,22 @@ The sections below distinguish **enforced behavior**, **procedural/model instruc
 An enforced guarantee is scoped to its implementation and storage assumptions,
 not a promise about every crash, host failure, or future model response.
 
-## Telegram replacement (2026-11-28)
+## Telegram transport and retirement
 
-The current agent Compose replaces the Matrix relay with
-`apps/pentagon-gateway/src/telegram-approvals.mjs`, using its own Telegram bot
-and `data/telegram-approvals/telegram-approvals.json` (version 1). The Matrix
-relay and its records remain available for historical compatibility. The
-[Telegram setup](../apps/hermes/README.md#telegram-only-setup) supersedes Matrix
-transport/rollout details below for the current agent stack. Historical evidence
-still applies only to its recorded deployment.
+The active relay uses `telegram-approvals.mjs`, neutral `approval-relay.mjs` and
+`approval-messages.mjs`, plus `approval-relay-http.mjs`. Its private version-1 state
+is `data/telegram-approvals/telegram-approvals.json`. There is no Matrix transport
+implementation. Historical gateway decision metadata remains readable; archive old
+relay claims separately and never import them into Telegram. Saved jobs require
+individual review during the separate [host stage](matrix-retirement.md).
 
-Gateway decision evidence adds optional `telegramUpdateId`, `telegramChatId` and
-`telegramPromptMessageId` fields for the trusted relay. Existing Matrix/operator
-consumers and retained approval/audit/run records remain readable; the action,
-arguments, session binding and consume-before-execute behavior are unchanged.
-Hermes does not receive the approver credential or relay bot token. Only the broker
-has Docker socket access. Telegram-only native selections add cron management to
-Telegram; scheduled runs still exclude cron management. Existing saved Matrix jobs
-are preserved and require individual review rather than automatic conversion.
-
-Unlike Matrix transaction sends, Telegram sends/documents use durable local claims
-and suppress replay after uncertainty. Only explicit 429 rejections get bounded
-retries. State persistence failure terminates the relay before another update poll;
-unknown state versions/invalid records fail startup. This assumes one relay instance
-and reliable local state, without multi-host or arbitrary-corruption guarantees.
-Implementation/tests do not establish deployment or live Telegram acceptance.
+The relay authenticates an allowed human in their own private chat and exact live
+prompt. It persists decisions and cursor before acknowledgment, execution claims
+before dispatch and delivery claims before sends. Only explicit 429 rejections
+retry, with at most three attempts; ambiguous sends need review. Persistence failure
+terminates the relay. Unknown state versions/invalid records fail startup. This
+assumes one instance and reliable local storage, not multi-host coordination.
+Implementation/checks are separate from deployment and live acceptance.
 
 ## Shared guidance and provenance
 
@@ -82,13 +73,13 @@ files matched that commit; unrelated local changes were preserved.
 | Component | Responsibility and implementation | Inspect with it |
 | --- | --- | --- |
 | Hermes | Conversation, native memory/session search, curated native skills, new conversational schedules. [Configuration](../apps/hermes/config.yaml), [SOUL](../apps/hermes/SOUL.md), [diagnosis skill](../apps/hermes/skills/homelab-service-diagnosis/SKILL.md), [selection plugin](../apps/hermes/plugins/homelab-skill-tools/__init__.py) | [Runtime/API guide](../apps/hermes/README.md), [bridge tests](../apps/hermes/test_gateway_mcp.py) and registration scripts below |
-| MCP bridge | Fifteen Python stdio tools forwarding HTTP; no independent permission authority. [gateway_mcp.py](../apps/hermes/gateway_mcp.py) | Bridge tests; effective installed CLI/Matrix/cron selection |
+| MCP bridge | Sixteen Python stdio tools forwarding HTTP; no independent permission authority. [gateway_mcp.py](../apps/hermes/gateway_mcp.py) | Bridge tests; effective installed CLI/Telegram/cron selection |
 | Personal gateway | Tool contracts, input validation, policy, persisted approvals, write-start/final audit, metrics. [server.mjs](../apps/pentagon-gateway/src/server.mjs), [operations.mjs](../apps/pentagon-gateway/src/operations.mjs), [common.mjs](../apps/pentagon-gateway/src/common.mjs) | [Policy actually mounted by Compose](../apps/pentagon-gateway/policy.example.json), [gateway tests](../apps/pentagon-gateway/test/gateway.test.mjs) |
 | Docker broker | Narrow authenticated inspect/log/restart integration. [broker.mjs](../apps/pentagon-gateway/src/broker.mjs), [restart.mjs](../apps/pentagon-gateway/src/restart.mjs) | [Restart tests](../apps/pentagon-gateway/test/restart.test.mjs) and gateway broker fixtures |
 | FlowForge adapter | Planning-only wrapper around existing `pipeline_runner.run_selected_task`; source snapshots, run records, private task queue. [adapter.py](../apps/flowforge/adapter.py) | [Adapter guide](../apps/flowforge/README.md), [tests](../apps/flowforge/test_adapter.py), mounted external runner/steps/agent definitions |
 | FlowForge inspector | Read-only registered project/catalog/queue/preflight/sync-preview facade over existing FlowForge readers, separate from planning workers. [inspector.py](../apps/flowforge/inspector.py) | [Inspection guide](../apps/flowforge/README.md#read-only-project-inspector), [tests](../apps/flowforge/test_inspector.py); no write endpoints/model credentials |
 | FlowForge executor | External FlowForge API 2 owns accepted requests/processes; native engine/history owns task execution and outcomes. Homelab owns deployment/client configuration only. | [Ownership map](../apps/flowforge/execution-boundary.md), [compatibility and rollout](../apps/flowforge/README.md#compatible-versions-and-future-rollout); Telegram is the active result transport |
-| Telegram relay | Active trusted approval transport, stored-action reconciliation, polling and sanitized result delivery. [telegram-approvals.mjs](../apps/pentagon-gateway/src/telegram-approvals.mjs) inherits common logic from the historical Matrix module. | [Telegram tests](../apps/pentagon-gateway/test/telegram-approvals.test.mjs); Matrix readers/tests remain historical compatibility |
+| Telegram relay | Active trusted approval transport, stored-action reconciliation, polling and sanitized result delivery. [telegram-approvals.mjs](../apps/pentagon-gateway/src/telegram-approvals.mjs) uses transport-neutral reconciliation and messages. | [Telegram tests](../apps/pentagon-gateway/test/telegram-approvals.test.mjs); historical gateway decision fields retain compatibility |
 | Knowledge Router / projections | Existing external CLI owns ranking/retrieval. [project-vault.mjs](../apps/pentagon-gateway/src/project-vault.mjs) and [homelab-vault.mjs](../apps/pentagon-gateway/src/homelab-vault.mjs) select sources, publish snapshots, translate citations | [Project tests](../apps/pentagon-gateway/test/project-vault.test.mjs), [homelab tests](../apps/pentagon-gateway/test/homelab-vault.test.mjs), external CLI selected by `KNOWLEDGE_CLI` |
 
 [Architecture](../ARCHITECTURE.md), [services](../SERVICES.md),
@@ -116,20 +107,18 @@ It trusts the gateway to do that. Keep untrusted workloads off operations and
 keep `BROKER_TOKEN` exclusive to gateway/broker. Host/Docker administrators
 remain trusted; no arbitrary Docker URL, create, or exec endpoint is exposed.
 
-Hermes receives the gateway credential, never `APPROVER_TOKEN`. The relay has
-the approver and Matrix credentials, without broker/FlowForge credentials.
-The original four credentials remain separate. Inspection adds an independent
-`FLOWFORGE_INSPECT_TOKEN`, checked against the other configured credentials at
-gateway startup and delivered only to gateway/inspector. Among the original four,
-code explicitly checks only the gateway/approver pair for inequality.
-Operators must preserve all four-way
-separation. The approver API trusts its credential holder: it does not itself
-authenticate Matrix events. The relay verifies allowed sender, exact room,
-freshness, pending prompt, reaction target or strict text command, and ignores
-edits/redactions and limited-sync gaps. First valid local decision wins.
-Keep the bot excluded from `MATRIX_ALLOWED_USERS`; filtering relies on that
-configuration, not a separate bot-identity test. Unencrypted rooms are required;
-the relay checks room state before sends/uploads and refuses encrypted rooms.
+Hermes receives the gateway credential, never `APPROVER_TOKEN`. The relay receives
+only its distinct Telegram bot and approver credentials, without broker/FlowForge
+credentials. Keep gateway, approver, broker, planner, inspector and executor tokens
+separate. Gateway validates configured credential separation within the code's
+checks; operators must preserve the full separation in deployment.
+
+The approver API trusts its credential holder; it does not authenticate Telegram
+updates itself. The relay verifies private chat, matching human user ID, allowlist,
+exact prompt and expiry. Text decisions require fresh unedited replies; callbacks
+bind the exact prompt. Bots, groups, other users and edited messages cannot decide.
+First valid local choice wins. Startup checks bot identity and refuses a webhook;
+it never deletes queues automatically.
 
 `session_id`/`user_request` become percent-encoded audit headers. They are
 model-supplied annotations, not user authentication. Approval execution requires
@@ -156,7 +145,7 @@ The gateway stores one JSON record per UUID in `/state/approvals`; it appends
 redacted JSONL audit entries. [Server](../apps/pentagon-gateway/src/server.mjs)
 saves via flushed temporary file, rename, and parent-directory fsync. Audit
 entries use flushed appends. This orders local evidence around effects; it is
-not a transaction with Docker, Matrix, or FlowForge, and does not establish
+not a transaction with Docker, Telegram, or FlowForge, and does not establish
 durability beyond the host filesystem/storage and preserved volume.
 
 | Stored state / transition | Owner and meaning | Recovery constraint |
@@ -178,8 +167,8 @@ AUTO_SAFE operations have no approval execution claim; a fresh request can
 execute again. The mounted policy currently uses CONFIRM for task-analysis
 and all permitted restarts, with Homepage DENY.
 
-The relay persists prompt preparation, prompt event ID/controls, decision,
-sync cursor, and `executionAttempted` before the execution HTTP request. A crash
+The relay persists prompt preparation, prompt message ID, decision,
+update cursor, and `executionAttempted` before the execution HTTP request. A crash
 after that claim but before dispatch can leave gateway APPROVED with no effect;
 the relay chooses no automatic replay and reports uncertainty. A lost planning run
 submission response can leave a real adapter run without a run ID in gateway
@@ -229,33 +218,23 @@ the authenticated gateway. It freezes **gateway-redacted** plan text and message
 bodies in its own persisted state before any completion delivery. It has no
 raw output filesystem mount and makes no summarizing model call.
 
-| Delivery state/field | Transition and evidence | Recovery |
-| --- | --- | --- |
-| `workflowPending` | Accepted run-start notice sets polling flag | Run lookup failures retry independently without re-execution |
-| `workflowDelivery.status: pending` | Terminal run snapshot saved before completion notice | Reuse frozen text and transaction IDs |
-| File `pending` → `uploading` | Attempt claim saved before media POST | Interrupted claim becomes `uncertain` |
-| File `uploaded` | Valid `mxc://` URI saved after upload | Reuse URI; send file event without reupload |
-| File `failed` / `uncertain` | Explicit rejection / ambiguous response | No automatic upload replay, except bounded 429 retries |
-| File `eventId` | Homeserver acknowledgment saved for file event | Confirmed file not resent; unconfirmed send retries same transaction/content |
-| Delivery `delivered` | Both required file events acknowledged; FAILED runs require only short failure notice | Clear polling; eligible for completed-prompt pruning |
-| Delivery `failed` | Missing or unacknowledged attachment; bounded fallback | Retain full available sanitized text/failure; retry only eligible work |
+| Delivery state/field | Evidence and recovery |
+| --- | --- |
+| `workflowPending` | Poll the approved run by retained identity, without resubmission |
+| `workflowDelivery` | Freeze gateway-sanitized terminal result before sending |
+| Delivery `pending` → `sending` | Save method/payload and attempt claim before Telegram request |
+| `sent` | Save validated message ID; never resend confirmed delivery |
+| Interrupted `sending` / ambiguous response | Hold as `uncertain`; operator review, no automatic replay |
+| Explicit 429 | At most three attempts with bounded retry timing; other failures held |
+| Workflow `delivered` | Both planning documents acknowledged, or terminal execution/failure notice sent |
+| Workflow `failed` | Missing/unacknowledged plans; retain sanitized text and bounded fallback |
 
-Media POST has no transaction ID. Timeout, HTTP 408/5xx, invalid URI, or crash
-before URI persistence stops that upload for review. Only explicit 429 rejection
-retries, at most three attempts, minimum 30-second delay with bounded server retry
-timing. The fallback retains at most 3,000 UTF-8 bytes per undelivered plan with
-truncation markers; it does not turn failed attachments into successful delivery.
-Failed delivery records are excluded from normal pruning (up to 200 ordinary
-completed prompts are retained). Stable Matrix message transaction IDs rely on
-the existing account/token and homeserver deduplication semantics; preserve them.
-An acknowledged event proves homeserver acceptance, not that the user read it.
-
-Operator recovery: stop the relay and back up state before manual edits; retain
-approval decisions and claims. Reconcile uncertain uploads against Matrix and
-recover the accepted URI when possible. If unresolved, preserve uncertainty and
-review retained sanitized text. Do not clear claims blindly, attach raw adapter
-files, or rerun paid planning to repair delivery. See the existing
-[delivery procedure](../apps/hermes/README.md#planning-result-delivery).
+The fallback keeps at most 3,000 UTF-8 bytes per undelivered plan and marks truncation.
+Failed/uncertain deliveries are retained outside normal completed-prompt pruning.
+A Telegram acknowledgment is provider acceptance, not proof the human read it.
+Stop the relay and create a verified private backup before manual recovery. Never
+clear delivery/execution claims to force a replay or rerun paid planning for delivery.
+See [delivery procedure](../apps/hermes/README.md#planning-result-delivery).
 
 ## Contracts and compatibility
 
@@ -264,16 +243,16 @@ Vault reference (coding-root relative), for compatibility and migrations:
 This section identifies the homelab contracts and their current readers.
 
 Externally consumed contracts include the [HTTP/approver API](../apps/hermes/README.md#stable-tool-api),
-the fifteen [MCP schemas](../apps/hermes/gateway_mcp.py), policy/configuration fields,
+the sixteen [MCP schemas](../apps/hermes/gateway_mcp.py), policy/configuration fields,
 broker POST `/execute`, adapter GET `/tasks`, POST `/run`, GET `/runs/:id`,
-Matrix commands/reactions/file events, operator CLI, and Knowledge Router CLI
+Telegram commands/callbacks/documents, operator CLI, and Knowledge Router CLI
 arguments/results/citation metadata. Most success responses wrap `data`;
 APPROVAL_REQUIRED is a failure-shaped HTTP 200 with ID/expiry.
 
 | Stored format | Current reader behavior and limits |
 | --- | --- |
 | Gateway `approvals/<uuid>.json`, `audit.jsonl` | JSON approvals have no schema version/full load validation. Read/parse errors become APPROVAL_NOT_FOUND; a malformed file in list enumeration can fail the list. Unknown statuses cannot satisfy APPROVED but can be reported verbatim. Audit is append-only evidence, not replay input. |
-| Relay `matrix-approvals.json` | Missing file starts empty; invalid JSON aborts startup. Constructor initializes missing `prompts`; records have no complete schema/version validation or migration. Unknown upload states are not automatically retryable. |
+| Relay `telegram-approvals.json` | Version 1; validates prompts, decision identity and delivery claims; missing file initializes new state only, invalid/unknown state aborts startup. Historical Matrix relay records are archived evidence, never Telegram input. |
 | Adapter `<uuid>/status.json`, private queue/steps/output | JSON without version/full record validation; startup assumes valid `status`. Corrupt records can prevent startup or submission. Existing unknown states are not reconciled; relay accepts only RUNNING/DONE/FAILED. |
 | Knowledge `current.json`, `snapshots/<id>/manifest.json`, projected files, per-snapshot caches | Pointer ID, path, project and manifest version 1 checked; homelab timestamps checked. Wrong/missing/unsupported snapshots fail as KNOWLEDGE_PROJECT_NOT_READY. Validation is partial, not a full manifest/document integrity audit. Stale snapshots stay searchable with metadata. |
 | Hermes native home | Memory, skills, sessions, cron and native logs belong to installed Hermes; preserve mount and native formats. Do not migrate by hand as a gateway change. |
@@ -305,7 +284,7 @@ the budgets and retry behavior below are the implemented homelab values.
 
 Current error categories include INVALID_INPUT, UNAUTHORIZED, POLICY_DENIED,
 APPROVAL_REQUIRED, INVALID_APPROVAL, UPSTREAM_FAILED/UNAVAILABLE,
-RESTART_UNCERTAIN, INTERRUPTED_REVIEW_REQUIRED and MATRIX_UPLOAD_UNCONFIRMED.
+RESTART_UNCERTAIN, INTERRUPTED_REVIEW_REQUIRED and TELEGRAM_SEND_UNCONFIRMED.
 Gateway, broker and relay boundaries translate unknown failures to generic codes.
 Gateway redacts sensitive field names, known credential values and common secret
 patterns; broker inspection returns selected state only, and logs redact known
@@ -347,7 +326,7 @@ services have no Compose healthcheck.
 
 Keep diagnostic evidence in private native tool/session traces, redacted gateway
 audit and relay state/logs. Gateway metrics reset at process restart. Hermes
-Matrix display settings suppress tool progress/intermediate commentary while
+Telegram display settings suppress tool progress/intermediate commentary while
 retaining native logs; presentation is not a permission boundary. User replies
 should explain observed facts, documentation, hypotheses and material limits in
 plain English without dumping internal traces. No unified exporter, automatic
@@ -377,11 +356,10 @@ uses installed Hermes toolset internals, so check effective schemas after upgrad
 rather than trusting upstream examples or direct MCP registration alone.
 
 After tool/schema/include-list changes, verify the native subprocess environment
-and all CLI/Matrix/cron selections. Continuing conversations may retain saved
+and all CLI/Telegram/cron selections. Continuing conversations may retain saved
 system prompts and previously loaded skills despite recreation. Validate revised
-behavior in fresh sessions. For Matrix, the user sends standalone `!new`, chooses
-**Approve Once** if prompted, and waits for confirmation. Preserve that guard;
-never manufacture the event, approval, or conversation reset on their behalf.
+behavior in fresh user-controlled Telegram sessions. Never manufacture conversation
+resets or approval decisions on the user's behalf.
 
 Knowledge snapshots require explicit operator refresh after allowlisted source
 changes, preferably after commit. The allowlist is `HOMELAB_DOCUMENTS` plus direct
@@ -408,17 +386,17 @@ and external checkout dependencies apply only to the rows using them.
 
 | Check / working directory | Existing command | Prerequisites and evidence limits |
 | --- | --- | --- |
-| Gateway/broker/approval/restart/delivery; `apps/pentagon-gateway` | `npm test` | Node 24+, local TCP/Unix fixture sockets and temp files; no npm install needed. Fake Docker/Matrix plus real local HTTP boundaries prove modeled behavior, not production effects. |
+| Gateway/broker/approval/restart/delivery; `apps/pentagon-gateway` | `npm test` | Node 24+, local TCP/Unix fixture sockets and temp files; no npm install needed. Fake Docker/Telegram plus real local HTTP boundaries prove modeled behavior, not production effects. |
 | Gateway lint, formatting and tests; same directory | `npm ci`, then `npm run check` | Node 24+, npm and locked development dependencies; includes the fixture requirements and evidence limits above. ESLint and Prettier cover local code conventions, not deployment or live acceptance. See the [gateway development guide](../apps/pentagon-gateway/README.md#development). |
-| Focus one gateway area; same directory | `node --test test/restart.test.mjs` (or `gateway.test.mjs`, `matrix-approvals.test.mjs`, `workflow-delivery.test.mjs` under `test/`) | Include related integration tests when a shared state/response contract changes. |
+| Focus one gateway area; same directory | `node --test test/restart.test.mjs` (or `gateway.test.mjs`, `telegram-approvals.test.mjs`, `approval-messages.test.mjs` under `test/`) | Include related integration tests when a shared state/response contract changes. |
 | FlowForge adapter; repository root | `python3 -m unittest discover -s apps/flowforge -p 'test_*.py'` | Python/Git/temp writable tree. Real-runner test skips if sibling `../flow-forge/pipeline_runner.py` is absent; its model process boundary is mocked. Does not exercise real OpenCode permissions or GLM. |
 | MCP bridge; root | `python3 -m unittest discover -s apps/hermes -p 'test_*.py'` | MCP SDK + Pydantic in chosen Python; mocked HTTP. Missing imports are an unavailable environment, not a passing skip. Can use installed image in a disposable no-network container and read-only test mount; schema inspection uses serialization aliases, with tested scope recorded below. |
 | Skill behavior checker/HTTP guard regressions; root | `python3 -m unittest discover -s scripts -p 'test_verify_hermes_skills.py'` | Python stdlib; checks trace interpretation including deferred calls, ambiguity and validation guard, not actual model behavior. |
-| Offline installed-image skill/native registration; root | `python3 scripts/verify_hermes_skills.py` | Docker access and existing `personal-agent-hermes-1` image/container/skill tree. Disposable network-disabled tmpfs home, fixture credentials; checks native loading, exact skill bytes, CLI/Matrix/cron effective tool inventory and isolation hashes. Writes ignored evidence; no Matrix/model requests. |
+| Offline installed-image skill/native registration; root | `python3 scripts/verify_hermes_skills.py` | Docker access and existing `personal-agent-hermes-1` image/container/skill tree. Disposable network-disabled tmpfs home, fixture credentials; checks native loading, exact skill bytes, CLI/Telegram/cron effective tool inventory and isolation hashes. Writes ignored evidence; no Telegram/model requests. |
 | Deployed native registration; `apps/hermes` | `docker compose exec -T hermes python - < ../../scripts/verify_hermes_tool_registration.py` | Installed Hermes/MCP/plugin/mounts; starts bridge and reads skills, may update native caches. No personal-tool/model calls. Prefer offline row for proposed changes. |
-| Read-only deployed MCP smoke; `apps/hermes` | `docker compose exec -T hermes python - < ../../scripts/verify_hermes_mcp.py` | Running gateway/broker and allowlisted Vaultwarden; real handshake/schema, policy discovery and inspection. Appends gateway audit; no write approval, restart, Matrix send or model call. |
+| Read-only deployed MCP smoke; `apps/hermes` | `docker compose exec -T hermes python - < ../../scripts/verify_hermes_mcp.py` | Running gateway/broker and allowlisted Vaultwarden; real handshake/schema, policy discovery and inspection. Appends gateway audit; no write approval, restart, Telegram send or model call. |
 | Native planning preflight; `apps/hermes` | `docker compose exec -T flowforge-api python3 - < ../../scripts/verify_flowforge_preflight.py` | Installed runner/OpenCode/source mounts; creates retained private preflight snapshot/state, exercises real allowed/denied reads/writes/shell, no model. Schedule away from active planning; not a pure read-only check or ordinary unit prerequisite. |
-| Live skill behavior; root, separate authorization | `python3 scripts/verify_hermes_skills.py --live` | Existing GLM/gateway credentials, model cost and diagnostic-data egress. Isolated CLI sessions with validation-only read guard; manual answer/evidence review still required. Does not prove end-to-end Matrix behavior. |
+| Live skill behavior; root, separate authorization | `python3 scripts/verify_hermes_skills.py --live` | Existing GLM/gateway credentials, model cost and diagnostic-data egress. Isolated CLI sessions with validation-only read guard; manual answer/evidence review still required. Does not prove end-to-end Telegram behavior. |
 | Compose; `apps/hermes` | `docker compose config --quiet` | Existing complete private `.env`/environment; validates interpolation/shape, not images, reachability, socket access, effective permissions or deployment. Do not print expanded secrets. |
 | Projection/citation tests; `apps/pentagon-gateway` | `node --test test/homelab-vault.test.mjs test/project-vault.test.mjs` | Node/Git/temp state. Real retrieval cases need built external Knowledge Router at `KNOWLEDGE_CLI` or sibling default; skip honestly when absent. Fixture publication alone does not prove retrieval. |
 | Existing homelab snapshot; root | `node scripts/build_homelab_knowledge.mjs --project "$PWD" --output "$PWD/data/knowledge-homelab" --check` | Read-only comparison, existing projection; exits 1 when missing/invalid/stale/source changed. No rebuild. After a commit, changed source revision can require a later authorized refresh even if selected document bytes did not change. |
@@ -426,7 +404,7 @@ and external checkout dependencies apply only to the rows using them.
 For monitoring, backup/recovery, or Ansible changes, select their existing
 `scripts/test_*.py` and [Ansible checks](../ansible/README.md) according to scope;
 do not use restore/live application scripts as universal unit checks. Neither
-real Matrix approval events, a production restart, paid workflow, nor native
+real Telegram approval events, a production restart, paid workflow, nor native
 memory acceptance is necessary to validate an ordinary code/documentation edit.
 
 Historical results, failures and checks not run for the initial 2026-10-24
@@ -445,9 +423,9 @@ Hermes conversations/cron work before interrupting processing. Use protected
 read-only inspection; do not manufacture requests to discover active work.
 Let work finish or record an explicit recovery plan before interruption.
 
-Preserve `data/hermes`, `data/pentagon-gateway`, `data/matrix-approvals`,
+Preserve `data/hermes`, `data/pentagon-gateway`, `data/telegram-approvals`,
 `data/flowforge-api`, knowledge projections, source mounts and private `.env`
-credentials/Matrix account. Preserve UID/GID ownership and private modes. Do not
+credentials and bot identities. Preserve UID/GID ownership and private modes. Do not
 use `down -v`, delete claims, rotate tokens casually, or restore stale state to
 force retries. Back up state before schema migration/manual recovery.
 
@@ -460,7 +438,7 @@ for only the required service(s). Bind-mounted/config-only changes may require
 | --- | --- |
 | Gateway contracts/executor | Rebuild/recreate `pentagon-gateway`; wait for health, inspect safe logs and relevant read path. Reload Hermes if MCP contract/selection changes too. |
 | Broker/restart logic | Rebuild/recreate `homelab-broker`; include gateway/relay only if their consumed contracts changed. Verify safe inspection; no test restart by default. |
-| Relay approval/delivery | Rebuild/recreate `matrix-approvals`; preserve claims/token/state; inspect sanitized logs and retained progress. No planner rebuild/rerun needed for delivery repair. |
+| Relay approval/delivery | Rebuild/recreate `telegram-approvals`; preserve claims/token/state; inspect sanitized logs and retained progress. No planner rebuild/rerun needed for delivery repair. |
 | Read-only FlowForge inspector | New internal service, independent token, explicit project allowlists and native-path read-only mounts. Rebuild/recreate gateway and reload Hermes for six added MCP tools. Review central defaults; preserve all planning/approval/delivery/native state. See [rollout](../apps/hermes/README.md#flowforge-project-inspection). |
 | Adapter snapshot/runner wrapper | Rebuild/recreate `flowforge-api` after active planning is settled. Native preflight is a separate state-producing check; no paid planning without its own authorization. External mounted runner/steps changes require compatibility review too. |
 | Hermes config/SOUL/skill/plugin/bridge | Recreate only `hermes` as needed; use `--force-recreate` for reload when Compose otherwise sees no change. Verify installed registration/MCP, then fresh user-controlled session for behavior. |
@@ -472,7 +450,7 @@ review readiness/failures, with sensitive evidence kept private. `--wait` only
 checks configured health/running criteria; the gateway health endpoint alone
 does not establish dependency readiness. Read-only registration/smoke checks
 verify relevant integration without approving a mutation. Gateway liveness,
-read-only Vaultwarden inspection and Matrix approval/attachment acceptance are
+read-only Vaultwarden inspection and Telegram approval/document acceptance are
 distinct checks in this stack; the matrix records what each exercises.
 
 ## Current gaps and follow-up decisions

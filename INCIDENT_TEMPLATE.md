@@ -80,7 +80,7 @@ Examples:
 
 Command used:
 
-curl -fsS http://127.0.0.1:8008/health
+sudo python3 -B scripts/monitor.py --check
 
 or
 
@@ -118,7 +118,7 @@ docker logs pihole
 
 Check monitoring:
 
-curl -fsS http://127.0.0.1:8008/health
+sudo python3 -B scripts/monitor.py --check
 
 Test DNS:
 

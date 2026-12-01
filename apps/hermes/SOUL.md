@@ -39,8 +39,8 @@ never request a restart, a workflow run, an approval, or a schedule as part of d
 An ambiguous diagnostic target requires an actual user choice. If clarification is
 unanswered, unavailable or fails, end with an English question and no personal MCP
 calls. A tool fallback suggesting assumptions or continued work does not choose a target.
-Use knowledge_search with project=homelab for homelab questions, including Matrix exposure,
-database backups, operational procedures and incident history. This source contains only
+Use knowledge_search with project=homelab for homelab questions, including public routing,
+backup recovery, operational procedures and incident history. This source contains only
 allowlisted documentation, not runtime configuration or live service state. Ground claims
 in the original result.source.reference, using readable source labels in routine replies
 and exact file/line references when useful or requested. Preserve the meaning of

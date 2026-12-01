@@ -8,7 +8,7 @@ If a service has lost its state and no backup exists, follow [Rebuild without a 
 
 - [ ] Obtain the public source archive or checkout, including the current improvements. A Git commit alone may omit uncommitted work.
 - [ ] Obtain an intact encrypted Restic repository and its unlock password from your password manager. The source archive does not contain application data or the repository password.
-- [ ] Obtain the encrypted Ansible variables separately: `portainer.vault.yml`, `matrix.vault.yml`, `synapse.vault.yml`, `pihole-adapter.vault.yml`, and their corresponding unlock passwords. They are Git-ignored and excluded from the public staging archive. Do not assume all files use the same password.
+- [ ] Obtain the encrypted Ansible variables separately: `portainer.vault.yml`, `pihole-adapter.vault.yml`, and their corresponding unlock passwords. They are Git-ignored and excluded from the public staging archive. Do not assume all files use the same password.
 - [ ] Retain SSH/Git access and access to the Cloudflare account for an eventual cutover. Keep passwords out of commands and chat.
 
 The local Restic repository is currently the verified backup source. External backup and outside monitoring remain deferred. A bundle on the same server is useful staging material but cannot survive loss of that server's storage.
@@ -40,11 +40,9 @@ Use [recovery staging](ansible/RECOVERY_STAGING.md) to build and transfer a new 
 | Homepage / Portainer | Complete runtime configuration/database and Portainer environment key or encrypted variables |
 | Vaultwarden | Database and applicable WAL, attachments, Send files, saved configuration and RSA signing key |
 | Backrest | Configuration, application databases, and the encrypted Restic repository at `backups/restic` |
-| Matrix | Consistent logical dump, Synapse configuration, signing key, log configuration, media, and matching database password |
 | Cloudflare Tunnel | Original credential JSON and routing configuration; keep the connector inactive during rehearsal |
-| Monitoring | Private `data/monitoring/matrix.json`; keep notifications inactive during rehearsal |
-
-For Matrix, initialize a fresh compatible PostgreSQL 16 cluster and restore the logical dump before deploying Synapse. The current isolated verifier demonstrates this process with `pg_restore`; it deletes its temporary database and is not a production restore command. A reviewed replacement-specific database restore remains a manual step. Do not treat copied live PostgreSQL files as the verified recovery source or let Compose initialize an empty replacement database accidentally.
+| Hermes/gateway | Complete native home/jobs, gateway approvals/audit, separate Telegram relay state and private credentials; no claim replay |
+| Monitoring | Private `data/monitoring/telegram.env` and separate Telegram cursor/claim state; keep notifications inactive during rehearsal |
 
 For Vaultwarden, match database/WAL handling to the backup method and keep the application stopped during installation of restored files. See [recovery operations](OPERATIONS.md#backup-recovery-verification) and the service notes in [the Ansible guide](ansible/README.md).
 
@@ -55,23 +53,22 @@ Run each dedicated playbook with the replacement inventory, reviewing its prereq
 1. Caddy: use `homelab_caddy_check_routes=false` for initial startup before upstreams exist.
 2. Unbound, then Pi-hole, then the Pi-hole adapter.
 3. Homepage, Portainer, Vaultwarden and Backrest.
-4. Matrix after its database restore; use `matrix-config.yml` with the encrypted Synapse variables if configuration reconstruction is needed.
-5. Rerun Caddy with its normal route checks after all upstreams are available.
-6. At an intentional cutover only: activate Cloudflare Tunnel, install scheduled jobs, then deploy Watchtower last.
+4. Rerun Caddy with its normal route checks after all upstreams are available.
+5. At an intentional cutover only: activate Cloudflare Tunnel, install scheduled jobs, then deploy Watchtower last.
 
 The interview application (`nextapp:4000`, also reached through the tunnel's port 9090 route) is outside this repository. Recover its separate project and data before expecting every Caddy/tunnel route check to pass. Do not remove a failed route check to conceal that missing dependency.
 
-Backrest may resume configured schedules when started. During a rehearsal, review and disable automatic backup actions in the replacement's copied configuration before starting it. Do not connect a rehearsal Cloudflare connector to the live tunnel: it can receive real traffic. Scheduled jobs include Matrix notifications and must also remain inactive during rehearsal.
+Backrest may resume configured schedules when started. During a rehearsal, review and disable automatic backup actions in the replacement's copied configuration before starting it. Do not connect a rehearsal Cloudflare connector to the live tunnel: it can receive real traffic. Scheduled jobs include Telegram notifications and must also remain inactive during rehearsal.
 
 ## 5. Record evidence before cutover
 
 - [ ] Verify trusted HTTPS, DNS over UDP/TCP, authenticated adapter summary and each deployment role's normal health checks.
-- [ ] Check actual user access: Vaultwarden login/decryption and Matrix client login/history/media. Existing-user encrypted-content recovery is not proven by the synthetic tests.
-- [ ] Run the isolated application verification on the replacement after its local backup repository and required containers/images exist: `sudo python3 -B scripts/verify-backup.py --matrix-workflows --vaultwarden-app`.
+- [ ] Check actual user access: Vaultwarden login/decryption, Telegram conversation/approval/rejection and scheduled/result delivery. Existing-user encrypted-content recovery is not proven by the synthetic tests.
+- [ ] Run the isolated application verification on the replacement after its local backup repository and required containers/images exist: `sudo python3 -B scripts/verify-backup.py --vaultwarden-app`.
 - [ ] Repeat deployments; investigate unexpected changes instead of assuming success means repeatability.
 - [ ] Record snapshot ID, target identity, image versions, results and any missing data in a recovery report. Keep private logs private.
 - [ ] Plan one active production writer, LAN/DNS changes, tunnel activation and a fallback before moving traffic. Keep the original server available until the replacement passes acceptance checks.
-- [ ] After cutover, install/verify the scheduled jobs, run all 18 health checks and verify a new local backup and recovery result.
+- [ ] After cutover, install/verify the scheduled jobs, run all configured health checks and verify a new local backup and recovery result.
 
 A full replacement from backup still needs an end-to-end rehearsal on a spare machine or isolated VM.
 
@@ -99,4 +96,4 @@ Use this procedure only for services whose original state is unavailable. In Nov
 | **Portainer** | Initialize the database in an isolated container, then run the Portainer playbook. Verify `/api/status` over HTTPS. The first admin has five minutes from service startup to set a password. If the setup expires, restart only Portainer and retry while the operator is ready. The Homepage widget can wait until an API token exists. |
 | **Backrest** | With approval, initialize an encrypted Restic repository at `backups/restic` and configure the `home-lab` repository and `pentagon-backup` plan. Keep schedules disabled during the first run. Use a private staged source with consistent SQLite copies for the first manual snapshot, excluding the repository itself. Verify the repository and a full temporary restore before deploying the permanent Backrest service. Save the unlock password outside the Pi and copy the repository to separate storage. |
 
-Use the [component playbooks](ansible/README.md) for exact mount requirements and expected health results. The [full recovery verifier](OPERATIONS.md#backup-recovery-verification) expects Matrix and Cloudflare recovery files. For a snapshot made before those services exist, verify the Restic restore and the files and databases actually included. Enable schedules, notifications and the tunnel only after their own checks pass and cutover is approved.
+Use the [component playbooks](ansible/README.md) for exact mount requirements and expected health results. The [full recovery verifier](OPERATIONS.md#backup-recovery-verification) expects Vaultwarden, Backrest and Cloudflare recovery files. For a snapshot made before those services exist, verify the Restic restore and the files and databases actually included. Enable schedules, notifications and the tunnel only after their own checks pass and cutover is approved.

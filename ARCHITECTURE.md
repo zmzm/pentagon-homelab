@@ -25,17 +25,11 @@ Vaultwarden        Portainer        Homepage        Backrest        Pi-hole
 
 ---
 
-# Public Matrix Access
+# Public access
 
-The home connection is behind CGNAT. Matrix HTTP traffic reaches Synapse through an outbound Cloudflare Tunnel:
-
-```text
-Matrix client → matrix.pentagonlab.org → Cloudflare → cloudflared → 127.0.0.1:8008 → Synapse → Postgres
-```
-
-The Matrix server name is `pentagonlab.org`; its public base URL is `https://matrix.pentagonlab.org/`. The tunnel route is stored in ignored `data/cloudflared/config.yml`. Matrix is separate from the Caddy routes below.
-
-Coturn and its configuration were removed on 2026-10-11. Synapse has no configured STUN/TURN endpoints, and no MatrixRTC/LiveKit backend is deployed. Legacy calling relies on direct connectivity; a public relay would be needed for calls that cannot connect directly. The existing HTTP tunnel does not provide a TURN media relay.
+Cloudflare Tunnel remains for `vladjik.dev` at `http://127.0.0.1:9090`, an application
+managed outside this repository. Preserve its named-tunnel identity and credentials.
+The tracked desired ingress is in Ansible; the live configuration remains private.
 
 ---
 
@@ -65,7 +59,8 @@ runner output or asks a model to summarize plans. Durable send claims prevent
 automatic replay of ambiguous sends/uploads; incomplete delivery retains a failure
 record and bounded text fallback. See [Telegram-only setup](apps/hermes/README.md#telegram-only-setup)
 for cutover and recovery. Historical Matrix agent evidence does not establish live
-acceptance of this replacement. Other homelab Matrix services remain independent.
+acceptance of this replacement. Matrix retirement and retained historical records are described in the
+[host application plan](docs/matrix-retirement.md).
 
 The stack is deployed through `apps/hermes/docker-compose.yml` without published
 host ports. Only the broker has a Docker socket; Hermes cannot reach its
@@ -106,7 +101,6 @@ homelab/
 │   ├── pentagon-gateway
 │   ├── hermes
 │   ├── homepage
-│   ├── matrix
 │   ├── pihole
 │   ├── pihole-adapter
 │   ├── portainer
@@ -153,8 +147,6 @@ portainer       → Docker management UI
 homepage        → service dashboard
 backrest        → Restic backup UI
 cloudflared     → Cloudflare tunnel
-matrix-synapse  → Matrix homeserver
-matrix-postgres → Matrix database
 watchtower      → automated container updates
 ```
 
@@ -162,7 +154,13 @@ watchtower      → automated container updates
 
 # Lightweight Monitoring
 
-The host timer `homelab-monitor.timer` runs a short-lived Python checker every five minutes. It reads Docker status, calls Matrix/Vaultwarden health endpoints, checks root disk space, and queries Backrest backup history over its private Docker address. State changes, recovery, and six-hour reminders are logged to journald and sent by the existing Matrix bot to a private, unencrypted **Server alerts** room. Failed deliveries persist in a queue and retry on subsequent runs. State persists under `/var/lib/homelab-monitor`. The twelve configured container checks cover the core stack, excluding Hermes and SmallTV. Weekly isolated recovery verification is checked separately; independent external monitoring remains deferred. Send `!status` in **Server alerts** for a fresh health report; a separate lightweight timer checks for authorized requests every 15 seconds. Matrix PostgreSQL dumps run hourly and are checked for freshness. See [database backups](OPERATIONS.md#matrix-database-backups) and [monitoring setup](monitoring/README.md).
+`homelab-monitor.timer` checks disk, ten configured core containers, Vaultwarden's
+HTTPS endpoint, Backrest history and weekly recovery results every five minutes.
+It logs detailed changes/reminders locally and sends bounded Telegram summaries.
+`homelab-telegram-status.timer` answers private `/status` requests with fresh checks
+and RAM usage. Telegram credentials, cursors and delivery claims remain separate
+from agent credentials/state. Hermes and SmallTV containers are outside this scope.
+See [monitoring](monitoring/README.md) for retry and evidence limits.
 
 ---
 

@@ -111,7 +111,7 @@ def read_in_child(action, project=None):
     command = [sys.executable, str(Path(__file__).resolve()), '--read', action]
     if project is not None:
         command.append(project)
-    # No planning/Matrix/API secrets are inherited by the inspection subprocess.
+    # No planning/notification/API secrets are inherited by the inspection subprocess.
     environment = {k: v for k, v in os.environ.items() if k in {
         'PATH', 'HOME', 'FLOWFORGE_RUNNER_DIR', 'FLOWFORGE_CONFIG_DIR',
         'FLOWFORGE_STATE_DIR', 'FLOWFORGE_READ_PROJECTS'}}

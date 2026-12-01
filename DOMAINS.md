@@ -10,7 +10,6 @@ Most service domains are served through the Caddy reverse proxy. Local names use
 
 | Domain | Service | Target | Notes |
 |------|------|------|------|
-| `matrix.pentagonlab.org` | Matrix Synapse | Cloudflare Tunnel → `http://127.0.0.1:8008` | Public HTTPS; separate from Caddy |
 | `vault.home.arpa` | Vaultwarden | `vaultwarden:80` | Password manager, Caddy internal TLS enabled |
 | `docker.home.arpa` | Portainer | `portainer:9000` | Docker management |
 | `pihole.home.arpa` | Pi-hole | `100.89.74.43:8081` | DNS admin panel |
@@ -41,13 +40,10 @@ backrest.home.arpa             → backrest:9898
 
 ---
 
-# Matrix Domain and Calling
+# Public application access
 
-`pentagonlab.org` is the Matrix server name used in user IDs. Clients access the homeserver at `https://matrix.pentagonlab.org/` through Cloudflare Tunnel.
-
-The home connection is behind CGNAT. Cloudflare's public addresses for `matrix.pentagonlab.org` are proxy addresses, not a directly reachable public IP for the Pi.
-
-There is no configured TURN hostname: `turn.pentagonlab.org` did not resolve during the 2026-10-11 check. Coturn was removed, and Synapse advertises no STUN/TURN endpoints. A future TURN service would need a reachable public endpoint, such as an ISP-provided public IP or a VPS, and could use a DNS-only subdomain of `pentagonlab.org`.
+The named Cloudflare Tunnel serves `vladjik.dev` through loopback port 9090.
+Keep its credential JSON and shared connector. Retiring the old messaging route
 
 ---
 
@@ -61,7 +57,6 @@ Some services also expose host-local ports:
 | SmallTV JSON dashboard | `192.168.0.185:8096` by default | LAN binding configurable with `SMALLTV_BIND_IP`; no Caddy route |
 | Pi-hole | `8081` | Host network mode |
 | Unbound | `127.0.0.1:5335` | Recursive DNS |
-| Matrix Synapse | `127.0.0.1:8008` | Local homeserver listener |
 
 ---
 

@@ -50,7 +50,7 @@ test('homelab selects exactly the allowlist, preserves bytes and distinguishes h
     'ACTION_LIST.md',
     'INCIDENT_TEMPLATE.md',
     'ansible/README.md',
-    'apps/matrix/README.md',
+    'apps/unselected/README.md',
     'data/private.md',
     'backups/private.md',
     'reports/private.md',
@@ -245,7 +245,7 @@ test('project selection uses distinct vaults and snapshot caches, forwards scope
   const fakeCli = resolve(f.root, 'cli.mjs');
   await writeFile(fakeCli, 'console.log(JSON.stringify({argv:process.argv.slice(2),results:[]}))');
   const execute = executor({ KNOWLEDGE_CLI: fakeCli }, policy);
-  const args = { query: 'Matrix', project: 'homelab', scope: ['OPERATIONS.md'], limit: 3 };
+  const args = { query: 'backup', project: 'homelab', scope: ['OPERATIONS.md'], limit: 3 };
   assert.equal(operation('knowledge.search', args, policy), 'READ');
   const response = await execute('knowledge.search', args);
   assert.ok(response.argv.includes(resolve(f.destination, 'snapshots', built.snapshotId, 'vault')));
@@ -289,10 +289,14 @@ test('actual Knowledge Router retrieves all three representative questions from 
   await buildHomelabVault({ project: repo, destination: f.destination });
   const { vault, manifest } = await openProjectVault(f.destination, 'homelab');
   const examples = [
-    ['How is Matrix exposed externally?', /Cloudflare Tunnel/, 'operational-document'],
     [
-      'How are Matrix database backups configured?',
-      /homelab-matrix-backup\.timer/,
+      'How is Cloudflare Tunnel used for public application access?',
+      /Cloudflare Tunnel/,
+      'operational-document',
+    ],
+    [
+      'How is weekly Backrest backup verification scheduled?',
+      /homelab-recovery\.timer/,
       'operational-document',
     ],
     [
@@ -315,7 +319,7 @@ test('actual Knowledge Router retrieves all three representative questions from 
     const result = citeProjectResults(JSON.parse(stdout), manifest);
     assert.ok(
       result.results.some((r) => r.source.kind === kind && evidence.test(r.content)),
-      `Missing evidence: ${query}`,
+      `Missing evidence: ${query}; citations=${result.results.map((r) => r.source.reference).join(', ')}`,
     );
     if (kind === 'operational-document') {
       assert.ok(result.results.every((r) => r.source.kind !== 'historical-incident'));

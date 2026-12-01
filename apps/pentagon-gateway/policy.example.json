@@ -33,9 +33,7 @@
       "permission": "CONFIRM"
     }
   },
-  "flowforgeReadProjects": [
-    "mentory"
-  ],
+  "flowforgeReadProjects": ["mentory"],
   "projects": {
     "mentory": "/vaults/mentory",
     "default": "/vaults/coding",

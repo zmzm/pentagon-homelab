@@ -8,7 +8,7 @@ Code assessment before implementation (2026-12-01); no deployment implied.
 | Attempt, stages, checkpoints | FlowForge; executor also asserts terminal task outcome | FlowForge | Native attempt history and current task |
 | Background process and attempt association | Homelab `execution.py` | FlowForge service interface | Request/process record linked to native attempt |
 | Approval and audit | Gateway | Gateway | Approval JSON, append-only audit |
-| Result delivery | Matrix/Telegram relay and gateway read endpoint | Relay/gateway | Relay delivery claims and frozen sanitized result |
+| Result delivery | Telegram relay and gateway read endpoint | Relay/gateway | Relay delivery claims and frozen sanitized result |
 
 `Execution.open/run_task` already owns canonical workspace/queue/runs locks,
 preflight, stale queue recovery and attempt history. The foreground machine CLI
@@ -30,7 +30,7 @@ Keep the executor container for its writable workspace and separate token.
 - Gateway retains exact stored action/session, consumed approvals, audit and
   outcome/run linkage. Add an internal stable submission key from approval UUID;
   do not add a user-controlled MCP argument or reset consumed claims.
-- Both Matrix and the currently configured Telegram relay read gateway workflow
+- The Telegram relay read gateway workflow
   results. Preserve `executionAttempted`, pending deliveries and frozen results;
   delivery retries only read a run and never submit it again.
 - Existing CLI/TUI/scheduled FlowForge clients retain the same locks and native
@@ -52,4 +52,4 @@ An accepted request is durable before spawn; restart never spawns retained work.
 
 Deployment versions, order, rollback constraints and validation evidence are
 recorded alongside the implementation in the README. No index rebuild, runtime
-restart, Matrix event or production execution belongs to this change.
+restart, Telegram event or production execution belongs to this change.

@@ -44,7 +44,7 @@ The app's conventions are:
   those bindings later.
 - Preserve HTTP/tool field names and persisted record shapes when naming local
   variables. Keep gateway authorization in `server.mjs`/`operations.mjs`, Docker
-  operations in `broker.mjs`, and Matrix delivery in the relay modules.
+  operations in `broker.mjs`, and Telegram delivery in the relay modules.
 
 For naming, readable decisions, and module extraction, follow the shared
 `common/engineering/references/readability-and-boundaries.md` reference after
@@ -82,20 +82,11 @@ for the structured response, request budgets and deployment steps.
 
 `src/telegram-approvals.mjs` is the current trusted approval/result relay, using a
 separate Telegram bot and private versioned state. It reuses stored-action reconciliation
-from the historical Matrix relay but replaces transport and retry semantics: ambiguous
+from the transport-neutral approval relay but replaces transport and retry semantics: ambiguous
 Telegram sends/uploads retain claims and require review, with no automatic replay.
 See [Telegram-only setup](../hermes/README.md#telegram-only-setup).
 
-`src/matrix-approvals.mjs` is retained as the historical Matrix approval relay. Completed planning
-runs produce a deterministic English notice and complete UTF-8 Markdown attachments
-from the gateway-sanitized response, using the existing Matrix account. Delivery
-state retains sanitized plan text, media URIs and acknowledged event IDs across
-restarts. Ambiguous uploads require review; incomplete delivery preserves a failure
-record and a bounded text fallback. See [delivery and recovery](../hermes/README.md#planning-result-delivery)
-and [the 2026-10-23 relay deployment record](../../reports/2026-10-23-flowforge-matrix-delivery.md).
-
-The Hermes Compose stack mounts `policy.json` into both the gateway and broker at
-`/config/policy.json`. This policy is private and Git-ignored; copy `policy.example.json`
-to `policy.json` and configure the local rules before starting the stack.
-For a new installation, start with an empty workflow allowlist and explicit service policies.
-No runtime, planner, general memory, scheduler or business pipeline is implemented here.
+Common stored-action reconciliation lives in `src/approval-relay.mjs`; shared
+formatting lives in `src/approval-messages.mjs`. The relay has no retired transport
+imports. Historical decision fields in the gateway API and audit remain readable.
+See [retirement and host application](../../docs/matrix-retirement.md).

@@ -1,3 +1,7 @@
+> Historical deployment observations below describe their stated dates. Current coverage
+> is defined by monitoring/config.json and the app README; retired messaging checks
+> no longer apply. See [retirement](../../docs/matrix-retirement.md).
+
 # Deployment — 2026-10-26
 
 Installed smalltv-mod v3.1.0, standard ESP8266 image, on SmallTV-Ultra previously

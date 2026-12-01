@@ -1,3 +1,6 @@
+> Historical planning record. Current services exclude the retired messaging stack.
+> Follow [the retirement plan](docs/matrix-retirement.md) and current operations guides; do not execute obsolete entries.
+
 # Ansible Migration Plan
 
 Plan for moving the homelab toward repeatable Ansible-managed deployment while keeping Docker Compose as the service runtime.

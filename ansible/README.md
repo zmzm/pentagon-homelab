@@ -45,7 +45,7 @@ ansible-playbook prepare.yml --tags networks --check --diff
 
 The preflight is tagged `always` so these commands still validate the repository. Tool verification commands run in check mode because they are read-only. For a missing repository, preview reports the planned setup without downloading keys or updating apt metadata. Package installation/daemon checks that require Docker are deferred when it is absent; a preview is not proof of installable packages on a fresh host. Bootstrap with `--tags prerequisites`, then preview directories/networks separately, as described in [remote preparation](REMOTE_PROVISIONING.md).
 
-All eleven Compose projects have dedicated deployment playbooks: Caddy, Pi-hole, Homepage, Portainer, Watchtower, Vaultwarden, Backrest, Unbound, Matrix, the Pi-hole adapter, and Cloudflare Tunnel. Portainer also supports rendering its environment file from Vault variables. Monitoring and Matrix database backup units are managed by `scheduled-jobs.yml`. Full rebuild testing, further Vault rendering, and remote provisioning remain separate work.
+All ten Compose projects have dedicated deployment playbooks: Caddy, Pi-hole, Homepage, Portainer, Watchtower, Vaultwarden, Backrest, Unbound, the Pi-hole adapter, and Cloudflare Tunnel. Portainer also supports rendering its environment file from Vault variables. Monitoring and recovery units are managed by `scheduled-jobs.yml`. Full rebuild testing, further Vault rendering, and remote provisioning remain separate work.
 
 Validation on 2026-10-11: syntax validation passed; the production preview and two live runs reported `changed=0`, `failed=0`. An isolated temporary directory and unused bridge network were predicted and created (`changed=2`), then a repeat reported `changed=0`. The new directory was verified root-owned with mode 0700. Both temporary resources were removed. Production monitoring remained healthy across all 17 checks.
 
@@ -64,7 +64,7 @@ Compose now treats `proxy` as an external network, matching the existing Ansible
 
 Deployment uses `pull: missing`, `build: never`, `recreate: auto`, and no orphan removal. A stale Caddyfile bind (possible after an atomic host-file replacement) is detected by comparing the mounted checksum with the checked host file and forces container recreation to refresh that mount. After deployment, the role compares adapted Caddyfile JSON with the running configuration through the container-local admin API. If they differ, it uses `caddy reload` for a graceful update. This relies on the image's `wget` and `sha256sum` utilities and Caddy's default localhost admin API. The admin API is not published to the host. Preview does not perform the active-configuration comparison/reload.
 
-Six route checks use host DNS and trusted TLS: Vaultwarden health, Portainer API, Pi-hole admin, Homepage, Backrest, and the interview assistant. Login redirects are followed with certificate validation. All upstreams must be running, including `nextapp`, whose application project is outside this repository. Override `homelab_caddy_route_checks` for a different intended set. For a replacement-host bootstrap before upstreams are started, use `-e homelab_caddy_check_routes=false`, then rerun with the default checks after deploying upstreams. Core recovery, mount and configuration validation still runs. These checks do not exercise user authentication or public Matrix access.
+Six route checks use host DNS and trusted TLS: Vaultwarden health, Portainer API, Pi-hole admin, Homepage, Backrest, and the interview assistant. Login redirects are followed with certificate validation. All upstreams must be running, including `nextapp`, whose application project is outside this repository. Override `homelab_caddy_route_checks` for a different intended set. For a replacement-host bootstrap before upstreams are started, use `-e homelab_caddy_check_routes=false`, then rerun with the default checks after deploying upstreams. Core recovery, mount and configuration validation still runs. These checks do not exercise user authentication or public application access.
 
 Configuration remains at `apps/caddy/Caddyfile`; edit it and rerun the playbook. Update absolute Compose data paths together with inventory when moving the checkout. See [Caddy command-line validation and reload](https://caddyserver.com/docs/command-line).
 
@@ -251,58 +251,6 @@ sudo docker run --rm --network none --entrypoint python \
 
 Backrest/Unbound/adapter validation on 2026-10-19: all three playbooks passed syntax, preview, deployment and unchanged default-policy repeats. Backrest reconciled once (`changed=1`), then its final run with the active-operation guard passed with `changed=0`; repository password verification, HTTPS UI and saved history checks passed. Unbound reported `changed=0` throughout, including syntax validation and UDP/TCP DNS checks. The adapter was rebuilt for the privacy fix and its `.env` restricted to 0600 (`changed=2`); repeat reported `changed=0` and authenticated summary checks passed. All three privacy regression tests passed against the new image, and the deployed application source matches the checkout. Disposable fixtures verified missing Backrest recovery files, missing adapter environment, and invalid Unbound syntax stop before deployment. All 17 production health checks passed afterwards. These checks do not exercise a new-host build, complete repository integrity, or external recovery.
 
-## Matrix deployment
-
-```bash
-cd ~/Projects/pentagon-homelab/ansible
-ansible-playbook matrix.yml --syntax-check
-ansible-playbook matrix.yml --check --diff
-ansible-playbook matrix.yml
-```
-
-Restore `apps/matrix/.env` (or supply its existing password through Vault as described below), the complete `data/matrix/synapse` directory (including signing key, logging configuration and media), and a valid PostgreSQL 16 cluster at `data/matrix/postgres`. The role requires `PG_VERSION`, `global/pg_control`, `base/`, and the saved homeserver configuration; it refuses to initialize an empty replacement cluster. A logical dump must first be restored into a compatible cluster using the documented recovery procedure. Raw files copied from a running database are not an established recovery source. The role does not restore dumps or run database migrations itself; Synapse's normal startup can perform its own migrations when its image changes.
-
-The saved `server_name` must remain `pentagonlab.org`, while its public URL is `https://matrix.pentagonlab.org`. The role checks this identity, PostgreSQL major version, matching `.env`/Synapse database credentials, the `psycopg2` backend and `postgres:5432` connection settings. Configured signing-key, log-config and media paths must remain within the restored `/data` mount; missing files and unsafe paths stop deployment. System Python needs PyYAML (`python3-yaml`, included in host prerequisites). The current Compose definition, images, private network, mounts, dependency order and loopback-only `127.0.0.1:8008` binding are validated before deployment.
-
-Synapse configuration is checked by the installed image as UID 991 with read-only `/data` and networking disabled. A separate disposable Synapse-image process on `matrix-network` uses the saved credentials for an actual PostgreSQL connection, restricted to read-only queries. It checks UTF8/C/C locale, required Synapse tables and a positive schema version without reading user/message records or printing credentials. This runs before changing an already running database. The role then deploys PostgreSQL only, waits for health, rechecks authentication/schema, and finally deploys Synapse only. Stopped/new-host database checks are deferred until the restored PostgreSQL service starts. Empty schemas and wrong actual database passwords stop Synapse deployment.
-
-The role restricts `.env` to 0600, the top-level Synapse directory to 0700, and its homeserver configuration, signing key and log configuration to 0600. Existing ownership is preserved by default, and UID 991 ownership is checked before restricting Synapse files; use sudo for host-side inspection/editing afterward. Current PostgreSQL storage remains UID 70, mode 0700, with no recursive ownership changes. This protects media and other existing files through the private parent directory. By default runtime file contents are preserved and no Vault password is required. Optional Vault rendering manages only the Matrix `.env` as the configured homelab owner/group; it does not rotate the database password or render Synapse configuration, signing keys or identity. Deliberate edits to runtime Synapse configuration require a controlled Synapse restart to take effect.
-
-Installed images are reused (`pull: missing`, `build: never`, `recreate: auto`, no orphan removal). Defaults are `postgres:16-alpine` and `matrixdotorg/synapse:latest`; verify image compatibility before upgrading. The role checks local `/health` and the client versions API, then the public versions API with certificate verification through the existing Cloudflare Tunnel. For bootstrap without a running tunnel, use `-e homelab_matrix_check_public=false` and rerun with the default after the tunnel is online. Public checks do not configure the tunnel or prove authenticated messaging, federation, media recovery or calling support. Coturn remains retired.
-
-Database recovery procedure: [operations](../OPERATIONS.md#matrix-database-backups). Upstream requirements: [Synapse backups](https://element-hq.github.io/synapse/develop/usage/administration/backups.html).
-
-### Matrix password recovery with Ansible Vault
-
-Import the existing password locally, using the same Vault unlock password already kept in your password manager for Portainer:
-
-```bash
-cd ~/Projects/pentagon-homelab/ansible
-python3 -B import-matrix-vault.py
-ansible-playbook matrix.yml -e @vars/matrix.vault.yml --ask-vault-pass --check --diff
-ansible-playbook matrix.yml -e @vars/matrix.vault.yml --ask-vault-pass
-# An unchanged repeat should report changed=0:
-ansible-playbook matrix.yml -e @vars/matrix.vault.yml --ask-vault-pass
-```
-
-The importer reads `MATRIX_POSTGRES_PASSWORD` from the existing `.env` and writes only encrypted `vars/matrix.vault.yml` (0600), refusing an existing output or symlink. It preserves the source and removes incomplete output on encryption failure. It accepts one assignment with a nonempty password containing only letters, numbers, `_ . ~ + / = -`; interpolation, multiline values, placeholder passwords and unrelated assignments are refused. The credential-free `vars/matrix.vault.example.yml` documents the variable name. No real password belongs in a command argument or chat. `--vault-password-file` is available for private disposable tests or an existing secure credential workflow; do not create a permanent unlock file on this server just to avoid the prompt.
-
-When `vault_matrix_postgres_password` is supplied, the role privately validates Compose using that value and requires it to match the restored Synapse configuration before writing `.env`. A running database is authenticated with the restored credentials before rendering. It refuses to discard unrelated environment settings. After recovery checks, the role can recreate a missing `.env` or render the existing password with mode 0600, suppressing secret output and diffs. Supplying a different password is rejected; database password rotation requires a separate coordinated operation.
-
-Keep the encrypted variables file with your recovery material and its unlock password outside this server. The variables file and rendered `.env` are ignored by Git. This does not create an external backup, replace Synapse's saved configuration password, or remove the application's need for plaintext runtime credentials.
-
-Importer regression checks use disposable values and real Vault encryption:
-
-```bash
-python3 -B -m unittest discover -s ansible/tests -p 'test_*.py' -v
-```
-
-The permanent Matrix Vault is unlocked with the user-entered password. On 2026-10-21 the user created it locally and supplied a successful production run: `ok=32`, `changed=0`, `unreachable=0`, `failed=0`. Permanent Vault decryption, environment rendering, authenticated database/schema checks, and local/public Matrix APIs all passed. The unlock password was not shared with the assistant.
-
-Vault extension validation on 2026-10-19: all four importer regression tests passed, including real encryption/decryption, mode 0600, unchanged source, overwrite/symlink refusal, invalid-input rejection and incomplete-output cleanup. Eight isolated pre-write/template cases verified missing-environment recreation with Vault and rejection of missing credentials, mismatched/empty/placeholder/multiline passwords, unrelated settings and environment symlinks. These fixtures exercised the actual recovery guards/template, without deploying fixture containers. Production preview using a disposable encrypted Vault passed (`ok=27`, `changed=1`, `failed=0`); deployment rendered only `.env` (`ok=32`, `changed=1`, `failed=0`), and repeat passed (`ok=32`, `changed=0`, `failed=0`). Effective database credentials, production container IDs/images, Synapse configuration and signing key were verified unchanged. All 18 health checks passed. Temporary Vault/unlock files were removed; the permanent `vars/matrix.vault.yml` had not yet been created at that point; its successful user-run production deployment is recorded above on 2026-10-21.
-
-Validation on 2026-10-19: syntax and production preview passed; deployment restricted the three permission groups (`changed=3`), and repeat/final verification reported `ok=31`, `changed=0`, `failed=0`. Authenticated database/schema checks, native configuration validation, local health/client API and public client API all passed. Existing images, mounts, ports, private-network ID, environment, configuration/secret contents and file owners were verified unchanged. Five disposable recovery cases rejected missing cluster control, incompatible major version, mismatched secrets, missing signing key and changed server identity before deployment. A separate temporary PostgreSQL instance with no published ports rejected an empty schema and incorrect password, and accepted the minimal expected fixture schema with correct credentials; its container/network/storage were removed. Final secret-file modes and all 17 production health checks passed. A subsequent isolated Synapse startup from backup passed; see [the application recovery report](../reports/2026-10-19-synapse-rebuild.md). Replacement-host provisioning remains untested.
-
 ## Cloudflare Tunnel deployment
 
 ```bash
@@ -312,65 +260,53 @@ ansible-playbook cloudflared.yml --check --diff
 ansible-playbook cloudflared.yml
 ```
 
-Restore the complete ignored `data/cloudflared` directory, including `config.yml` and the named tunnel's credential JSON. The role validates a matching tunnel UUID, a nonempty account tag and correctly sized base64 secret, an in-mount credential path, Matrix's existing origin, and the final HTTP 404 catch-all. It does not create a tunnel, log in, rotate credentials, or change DNS/Cloudflare account settings. System Python needs PyYAML. Existing non-Matrix ingress entries are preserved.
+Restore the complete ignored `data/cloudflared` directory, including config and the
+named tunnel credential JSON. The role validates UUID/credential matching, credential
+path, secret shape and final HTTP-404 catch-all. It preserves restored identity and
+credentials. Shared host networking, read-only mount, non-root UID/GID 65532 and
+loopback metrics at `127.0.0.1:20241` remain. No orphan removal is enabled.
 
-Compose must retain host networking and the read-only `/etc/cloudflared` mount. The named tunnel command now explicitly binds its metrics/readiness listener to `127.0.0.1:20241`, replacing the observed wildcard binding. No host port or public route is added. The role rejects token/credential environment overrides and checks the official image's non-root UID/GID 65532:65532. Restored file ownership remains unchanged, while the tunnel directory becomes mode 0750 and config/credential files mode 0640, all with numeric service GID 65532. The host owner can still edit them; the daemon has read access, and other local users lose access. No recursive ownership changes are made.
+Native ingress validation uses an isolated container with a read-only mount. A live
+run reconciles only the connector, waits for `/ready` and checks `https://vladjik.dev/`.
+The origin on port 9090 belongs to an external application; restore it separately.
+`cloudflared.yml` preserves existing runtime routes; use `cloudflared-config.yml`
+for reviewed routing changes. [Managed settings](MANAGED_CONFIGURATION.md) describe
+candidate validation and rollback. Neither playbook changes Cloudflare DNS/account state.
 
-Native ingress validation and Matrix rule selection run in disposable containers with networking disabled, the restored mount read-only, and the daemon's UID/GID. A Matrix URL shadowed by an earlier rule is rejected. Preview performs these checks when the image is installed; otherwise it predicts the image download and defers native validation. Files need to be readable by the service identity for preview's native checks; a live run applies the declared access modes first. Saved config and credentials are not rendered or replaced. Intentional runtime ingress edits require a controlled tunnel restart to take effect.
-
-A live run checks local Synapse health, deploys only Cloudflared (`pull: missing`, `build: never`, `recreate: auto`, no orphan removal), and waits for this connector's loopback `/ready` endpoint. It then checks public Matrix versions with trusted TLS and the existing secondary route `https://vladjik.dev/`. That application's local origin at port 9090 is managed outside this repository; restore/start it separately, or override `homelab_cloudflared_extra_public_urls` with the intended check list. Matrix is expected at `http://127.0.0.1:8008`; deploy it before the tunnel. The metrics argument change requires one connector recreation/reconnect, while unchanged repeats reuse the running connector.
-
-These checks establish current connector readiness and HTTP routing from this host; they are not independent off-host outage monitoring or authenticated Matrix messaging tests. Reference: [Cloudflare locally managed tunnel validation](https://developers.cloudflare.com/tunnel/features/locally-managed-tunnels/configuration-file/).
-
-Validation on 2026-10-19: syntax, preview and deployment passed (`changed=3` for directory access, file access and connector reconciliation); the repeat reported `ok=24`, `changed=0`, `failed=0`. Native ingress validation and exact Matrix rule selection passed; local origin, connector readiness, public Matrix versions, and the existing secondary public route all passed. The installed image, non-root user, host networking, read-only mount, environment, restored configuration/credential contents and file owners were preserved. The credentials and directory were verified private to owner/service group, and `ss` confirmed metrics listens only on `127.0.0.1:20241`. Five disposable cases rejected missing credentials, mismatched tunnel identity, invalid secret, wrong Matrix origin and a shadowing rule before deployment. All 17 production health checks passed. All eleven declared Compose projects now have deployment playbooks. A subsequent isolated Synapse startup from backup passed; see [the recovery report](../reports/2026-10-19-synapse-rebuild.md). A complete replacement-host rebuild remains outstanding.
-
-## Monitoring and database backup jobs
+## Monitoring and recovery jobs
 
 ```bash
 cd ~/Projects/pentagon-homelab/ansible
 ansible-playbook scheduled-jobs.yml --syntax-check
-ansible-playbook scheduled-jobs.yml --check --diff
-ansible-playbook scheduled-jobs.yml
-# An unchanged repeat should report changed=0.
+ansible-playbook scheduled-jobs.yml --check
+# Separate host application stage only:
 ansible-playbook scheduled-jobs.yml
 ```
 
-The `scheduled_jobs` role installs thirteen versioned Python scripts, `monitoring/config.json`, and all eight service/timer units, including weekly isolated backup recovery. Sources remain in `scripts/` and `monitoring/`; edit those canonical files and rerun the playbook. The units' existing checkout path is replaced with `homelab_repo_path` during installation. The scripts require `homelab_data_path` to be `<repo>/data`, and the checkout path must not contain spaces or systemd specifiers. This is tested with the local inventory; remote host provisioning remains separate work.
+The `scheduled_jobs` role installs versioned scripts/configuration and monitor,
+Telegram-status and weekly recovery services/timers. It validates the complete staged
+unit set before installation. Source paths are replaced with `homelab_repo_path`.
+Canonical scripts remain in `scripts/`; units/config remain in `monitoring/`.
 
-Run `prepare.yml` first on a replacement host, restore Caddy's local CA and `data/monitoring/matrix.json`, and restore/start the application containers, including `matrix-postgres`. The role checks systemd, Docker, curl, Restic, Python YAML support, the running database container, installed Synapse, the local backup repository and its lock directory, Backrest configuration, and restored notification credentials before installation. It preserves the existing alert room and token; it does not create a room, rotate credentials, or require the Portainer Vault password. Missing recovery files stop the playbook. Restored credential contents, alert queues/cursors, and previous database dumps are preserved.
+Prerequisites: systemd, Docker, curl, Restic, Python/PyYAML; restored Caddy CA,
+Backrest configuration, local Restic repository/lock directory, Vaultwarden container
+and private Telegram monitoring credentials. No retired database is required. The role
+builds `homelab-recovery-client:v1` from `scripts/recovery-client` if absent; network
+access is needed to obtain its Debian/Python/cryptography dependencies on first build.
+The actual verifier runs with no external network and `--pull never`.
 
-Scripts and monitoring configuration are installed as the configured homelab account with mode 0644; their directories are 0755. The units run scripts through `/usr/bin/python3 -B`. Notification credentials remain root-owned 0600; the notification directory, database dump directory, and `/var/lib/homelab-monitor` plus `/var/lib/homelab-recovery` are root-owned 0700. No recursive ownership changes are made. Private state files are created by the existing scripts/systemd policy.
-
-All eight units are staged in a temporary directory and checked together with `systemd-analyze verify` before replacing installed units. Staging is also performed and cleaned up during preview. A handler reloads systemd only when installed units change. The role then enables and starts the four timers and verifies their active/enabled status. In preview, timer activation is predicted for existing unit files; activation of newly installed timers requires a live run. Existing services are not manually triggered by the playbook; newly activated timers can immediately run jobs due under their normal schedules.
-
-Schedules remain defined in `monitoring/*.timer`:
-
-| Timer | Schedule |
-| --- | --- |
-| `homelab-monitor.timer` | Every five minutes; initial run two minutes after boot |
-| `homelab-matrix-status.timer` | Every 15 seconds; initial run 30 seconds after boot |
-| `homelab-matrix-backup.timer` | Hourly, with up to three minutes of random delay and catch-up after downtime |
-| `homelab-recovery.timer` | Sunday 04:30–05:00 Europe/Warsaw; catch-up after downtime |
-
-Read-only verification and an optional fresh database dump:
-
-```bash
-sudo python3 -B ../scripts/monitor.py --check
-systemctl list-timers homelab-monitor.timer homelab-matrix-status.timer homelab-matrix-backup.timer homelab-recovery.timer
-sudo systemctl start homelab-matrix-backup.service
-sudo journalctl -u homelab-matrix-backup.service -n 10 --no-pager
-```
-
-Monitoring behavior and coverage limits: [monitoring README](../monitoring/README.md). Database recovery: [operations](../OPERATIONS.md#matrix-database-backups). Systemd management reference: [Ansible systemd_service](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/systemd_service_module.html).
-
-Weekly recovery extension validated on 2026-10-19: syntax and staged unit validation passed; preview predicted the recovery units and script permissions. Deployment passed (`ok=34`, `changed=3`, `failed=0`); repeat passed (`ok=33`, `changed=0`, `failed=0`). The installed recovery service completed the full snapshot/database/Synapse workflow with `Result=success` and exit 0. An overlapping wrapper invocation was refused without replacing the active result. All four timers are enabled and active. Recovery status/log modes are 0600 inside a 0700 directory; temporary restore resources were removed and all 18 production checks passed. All 20 Python regression tests passed, including failed/interrupted result publication and stale/stuck recovery alert decisions. External monitoring was deferred by the user on 2026-10-19; its inactive settings are retained for future use in [the setup notes](../monitoring/EXTERNAL_MONITORING.md).
-
-Validation on 2026-10-19: syntax, unit validation, and production preview passed. Deployment normalized script/configuration and directory permissions (`changed=3` task groups); the repeat reported `ok=29`, `changed=0`, `failed=0`. Existing script/configuration/unit-source and notification credential contents were verified unchanged. All three timers were active and enabled; their services' latest runs succeeded. An explicit database-backup service run published a new private dump and validated its archive index; all 17 health checks then passed. A temporary empty-checkout preview confirmed missing credentials stop installation before creating directories. All 17 existing Python regression tests passed. These checks do not establish a full replacement-host rebuild or end-to-end database restoration.
+Runtime state directories remain root-only 0700, credentials 0600. The role does not
+reset alert cursors/claims or restore stale state. It configures the private bot menu
+only in live mode, and preserves the existing Telegram bot/recipient identity.
+The role does not remove old installed units; use the explicit
+[retirement host plan](../docs/matrix-retirement.md) to archive and disable them.
+Syntax/unit tests establish repository consistency, not deployment or recovery success.
+Earlier deployment observations remain in dated [reports](../reports/).
 
 ## Managed settings and recovery staging
 
-The current seven-item action list and local secret finish step are in [ACTION_LIST.md](../ACTION_LIST.md). Managed Synapse/tunnel configuration and adapter Vault support are documented in [managed configuration](MANAGED_CONFIGURATION.md). New configuration playbooks validate candidates before writing and preserve restored identities/secrets; the original deployment playbooks still work with restored runtime files.
+The historical seven-item action list is retained in [ACTION_LIST.md](../ACTION_LIST.md). Current changes follow the component guides and retirement plan. Managed tunnel configuration and adapter Vault support are documented in [managed configuration](MANAGED_CONFIGURATION.md). New configuration playbooks validate candidates before writing and preserve restored identities/secrets; the original deployment playbooks still work with restored runtime files.
 
 [Recovery staging](RECOVERY_STAGING.md) builds a source archive and encrypted, verified latest-snapshot repository, then copies them into a new inactive directory on an identity-verified replacement. It refuses overwrites and does not extract or deploy anything. Actual separate-host staging remains untested.
 
-The weekly recovery service now includes disposable-account Matrix and Vaultwarden workflows. Production adoption, native reconstruction fixtures, encrypted staging, 45 regression tests and all 18 health checks passed; see [the batch report](../reports/2026-10-21-action-batch.md). Permanent Synapse/adapter Vault imports and Portainer's actual user-managed Vault repeat await the local unlock helper; they are not marked complete.
+The weekly recovery service now tests Vaultwarden. Earlier expanded recovery evidence is historical; see [the batch report](../reports/2026-10-21-action-batch.md).

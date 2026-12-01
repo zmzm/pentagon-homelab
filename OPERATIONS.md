@@ -28,8 +28,7 @@ Service restarts and updates require task authorization and component checks.
 
 The Hermes personal-agent stack runs from `apps/hermes`. Its current configuration is
 Telegram-only, with a separate private approval bot; follow [the Telegram-only setup](apps/hermes/README.md#telegram-only-setup).
-Historical Matrix agent procedures below do not apply to this replacement.
-Homelab Matrix monitoring and other Matrix services remain independent.
+Retired transport cleanup is a separate [host stage](docs/matrix-retirement.md).
  Use read-only
 `homelab_list_services` to discover configured tool coverage when a service
 identifier is unknown or available coverage is needed. It reads gateway
@@ -40,7 +39,7 @@ ambiguous request still needs an actual user choice before inspection; never
 substitute a configured service silently.
 
 From `apps/hermes`, verify the deployed native tool selection and read-only MCP
-path without sending a Matrix message or making a model request:
+path without sending a Telegram message or making a model request:
 
 ```bash
 docker compose exec -T hermes python - < ../../scripts/verify_hermes_tool_registration.py
@@ -64,36 +63,19 @@ homelab knowledge snapshot using [the documented host commands](apps/hermes/READ
 Documentation-only refreshes need no service restart. Keep service policies,
 credentials, monitoring and existing production schedules unchanged.
 
-## FlowForge planning results in Matrix
+## FlowForge results in Telegram
 
-The trusted approval relay sends a deterministic completion notice and full
-`concept-plan.md` / `grounded-plan.md` UTF-8 attachments from the gateway-sanitized
-API response. Failed runs receive a short error-code notice. See
-[the 2026-10-23 deployment record](reports/2026-10-23-flowforge-matrix-delivery.md)
-for the fixture coverage and read-only rollout checks; this rollout did not run
-a paid workflow or send live test attachments.
-
-The durable delivery record is `workflowDelivery` in each prompt in
-`data/matrix-approvals/matrix-approvals.json`. An incomplete delivery remains
-`failed`, retaining all available sanitized plan text and a bounded text fallback.
-Confirmed uploads retain their media URI; unconfirmed file/notice sends reuse the
-same Matrix transaction. An upload left `uncertain` is held for operator review,
-and failed delivery records are not pruned with successful prompts.
-
-Stop the relay and back up its state before any manual recovery. Do not clear
-uncertain upload claims without establishing whether Matrix accepted the upload.
-Keep approval decisions, execution claims, the state volume and Matrix credentials
-intact. Do not attach raw files from `data/flowforge-api`, or rerun paid planning
-to repair result delivery. Follow [the targeted relay rollout and recovery procedure](apps/hermes/README.md#planning-result-delivery).
-Documentation snapshot refreshes do not require restarting other services.
-
----
+Read `flowforge_get_run` or the retained approval status; never resubmit a run to
+repair delivery. The relay delivers gateway-sanitized complete planning documents
+and structured execution outcomes through its separate Telegram bot. Stop the
+relay and archive state before manual recovery. Keep ambiguous sends and execution
+claims intact. See [delivery](apps/hermes/README.md#planning-result-delivery).
 
 # Ansible
 
 The local inventory targets `pentagon`; `site.yml` is read-only preflight.
 `prepare.yml` installs prerequisites and creates missing directories/networks.
-All eleven core Compose projects have dedicated deployment playbooks.
+All ten core Compose projects have dedicated deployment playbooks.
 Managed configuration, encrypted Vault inputs and a separate SSH inventory for
 replacement hosts are described in the [Ansible guide](ansible/README.md),
 [managed configuration guide](ansible/MANAGED_CONFIGURATION.md) and
@@ -108,7 +90,6 @@ component prerequisites before deploying; a successful preflight does not restor
 
 Runtime environment files are local and ignored by Git. Tracked examples are:
 
-- `apps/matrix/.env.example`
 - `apps/pihole-adapter/.env.example`
 - `apps/portainer/.env.example`
 - `apps/hermes/.env.example`
@@ -119,143 +100,50 @@ Run Compose from the service directory so its local `.env` is loaded.
 
 ---
 
-# Matrix
-
-Matrix Synapse and Postgres are managed by `apps/matrix/docker-compose.yml`. Synapse listens on `127.0.0.1:8008`; `matrix.pentagonlab.org` reaches it through Cloudflare Tunnel using ignored `data/cloudflared/config.yml`. The Matrix server name is `pentagonlab.org`.
-
-Runtime configuration and secrets:
-
-- `data/matrix/synapse/homeserver.yaml`: Synapse configuration and application secrets; ignored by Git.
-- `apps/matrix/.env`: database password; ignored by Git.
-- `data/cloudflared/`: tunnel config and credentials; ignored by Git.
-
-Check local health and containers:
-
-```bash
-curl -fsS http://127.0.0.1:8008/health
-docker compose -f apps/matrix/docker-compose.yml ps
-docker logs --tail 100 matrix-synapse
-```
-
-After editing `homeserver.yaml`, apply and verify:
-
-```bash
-docker restart matrix-synapse
-# Allow Synapse to finish starting, then expect OK:
-curl -fsS http://127.0.0.1:8008/health
-```
-
-Check the public route separately:
-
-```bash
-curl -fsS https://matrix.pentagonlab.org/_matrix/client/versions
-docker logs --tail 100 cloudflared
-```
-
-The earlier public check returned HTTP 403 on 2026-10-11. On 2026-10-19, Matrix deployment verified both local health and public client versions over trusted HTTPS; tunnel deployment also verified connector readiness and both existing public routes. Current public access is verified separately from local health. If a public failure recurs, inspect Cloudflare access rules and the connector alongside the origin. Deploy the restored connector with `ansible-playbook cloudflared.yml` from `ansible/`; see [tunnel recovery and checks](ansible/README.md#cloudflare-tunnel-deployment).
-
-## Calling status
-
-The home connection is behind CGNAT. On 2026-10-11, the unused coturn Compose project, `data/turn/turnserver.conf` and its shared secret, Ansible app entry, and Google STUN entry in Synapse were removed. No coturn container existed at the time of removal. No STUN/TURN endpoints or MatrixRTC/LiveKit backend are configured.
-
-Legacy clients can continue messaging. Calls may connect directly, but calls requiring a media relay will fail. The existing Matrix HTTP tunnel does not provide that relay. Reintroducing TURN would require a reachable public endpoint, such as an ISP-provided public IP or a VPS; a new domain purchase is unnecessary.
-
-When restoring older backups, keep `apps/turn`, `data/turn`, and obsolete Synapse `turn_*` settings out of the active deployment unless a public relay has been deliberately configured.
-
----
-
 # Backup Recovery Verification
 
-Run the file recovery test from the repository root:
-
-```bash
-sudo python3 -B scripts/verify-backup.py --matrix-db
-```
-
-It restores the latest `pentagon-backup` snapshot into private temporary storage, verifies file contents, checks required recovery files and Vaultwarden SQLite integrity, and restores the saved Matrix dump into a temporary network-isolated PostgreSQL container. It removes the test container and temporary files afterwards. It never restores into production. This verifies database recovery but does not prove a complete Synapse application rebuild or external backup availability.
-
-To also start Synapse from the restored configuration, signing key, media and database:
-
-```bash
-sudo python3 -B scripts/verify-backup.py --matrix-app
-```
-
-This option requires the host's `python3-yaml` package and installed Matrix images. It verifies the saved Compose environment matches the restored database password, initializes a fresh database from the logical dump, and starts the installed Synapse image against it. Only disposable configuration is adjusted for a loopback database connection, disabled statistics reporting and temporary console logging. The original server identity and signing key are retained. The database has no network; Synapse shares that container's loopback-only namespace, with no published ports or production mounts. Local health, client versions and server-key responses are checked, including a match to the restored signing key. Containers and restored files are removed afterwards. PostgreSQL is limited to 768 MiB memory/512 MiB database tmpfs; Synapse to 1536 MiB memory; both to one CPU. Review these limits as data grows.
-
-The application test passed on 2026-10-19 using snapshot `1aac183d`; see [the Synapse rebuild report](reports/2026-10-19-synapse-rebuild.md). This proves isolated startup from that backup with installed images. It does not test replacement-host provisioning, authenticated client login/messaging, federation, media delivery or an external backup destination.
+Backrest stores encrypted local snapshots of `/userdata/homelab`. Restore the latest
+snapshot into private temporary storage and verify required files plus Vaultwarden
+SQLite integrity with `sudo python3 -B scripts/verify-backup.py`. This never restores
+into production. The USB copy remains incomplete and unverified.
 
 ## Expanded application recovery checks
 
+`sudo python3 -B scripts/verify-backup.py --vaultwarden-app` starts a disposable
+Vaultwarden using its installed image and restored data. It checks UI, synthetic
+account login, encrypted item write/read/sync, original row counts and signing key.
+The client image must first exist:
+
 ```bash
-sudo python3 -B scripts/verify-backup.py --matrix-workflows --vaultwarden-app
+docker build -t homelab-recovery-client:v1 scripts/recovery-client
 ```
 
-These options also start recovered Vaultwarden and exercise disposable-account login, encrypted item write/read/sync, Matrix local messaging and authenticated media upload/download. Synthetic writes require an explicit test flag and loopback-only interfaces; all containers have no outside network or published ports. Only private restored copies are changed, then removed. Real user passwords are not needed, and existing encrypted user content is not decrypted. The expanded workflow passed directly and through the installed weekly service on 2026-10-21; see [the report](reports/2026-10-21-action-batch.md).
+This independent image contains Python and cryptography. The verifier uses
+`--pull never`, no external network, no published ports and no production data mount.
+Synthetic writes affect only the temporary restored copy. No real user password is
+needed. Real-user decryption, replacement-host provisioning and external recovery
+remain separate acceptance checks. Dated [recovery reports](reports/) retain earlier evidence.
 
 ## Scheduled recovery verification
 
-`homelab-recovery.timer` runs `--matrix-workflows --vaultwarden-app` verification every Sunday between 04:30 and 05:00 Europe/Warsaw, with catch-up after downtime. Install it with `ansible/scheduled-jobs.yml` after restoring the local repository and deploying Matrix. It uses the latest snapshot available when it runs; it does not create a fresh backup or access the deferred USB destination.
+`homelab-recovery.timer` runs the Vaultwarden verifier every Sunday at 04:30
+Europe/Warsaw with up to 30 minutes randomized delay and catch-up after downtime. Install through `ansible/scheduled-jobs.yml` after restoring the local Restic
+repository, Backrest config, Caddy CA and Telegram monitoring credentials. The role
+builds the recovery client if absent. It does not create a fresh backup.
 
-The wrapper `scripts/recovery_test.py` prevents overlapping scheduled runs and publishes an atomic result in `/var/lib/homelab-recovery/status.json`. The directory is root-only 0700 and results/logs are 0600. `latest.log` retains only the latest run. Successful routine runs send no chat message. Existing five-minute monitoring reports failure, a run lasting over 35 minutes, or no successful verification in eight days. Failed/interrupted runs retain the previous success time without being reported as successful.
-
-The service allows 30 minutes, then requests interruption so recovery cleanup can run, with three further minutes before forced termination. It uses the shared `/tmp` namespace because the Docker daemon must see restored bind-mount paths; temporary restored directories are private. Host paths are read-only except temporary storage, private result state and the repository's lock directory. Abrupt power loss/forced termination can bypass cleanup: inspect and remove only identified `matrix-restore-test-*` / `synapse-restore-test-*` resources and their temporary restore paths after confirming no verifier is running. Monitoring detects an unfinished result as stuck.
+The wrapper writes private status/logs under `/var/lib/homelab-recovery`, preserving
+last success when a run fails or is interrupted. Monitoring checks failure, staleness
+and stuck runs. A host-local lock prevents overlapping wrappers. Temporary restored
+paths must be visible to Docker; they remain private. Forced termination can bypass
+cleanup: inspect only identified `vaultwarden-restore-test-*` resources after checking
+that no verifier is running.
 
 ```bash
+sudo journalctl -u homelab-recovery.service --since today
 systemctl list-timers homelab-recovery.timer
-sudo systemctl start homelab-recovery.service
-sudo cat /var/lib/homelab-recovery/status.json
-sudo journalctl -u homelab-recovery.service -n 10 --no-pager
-# Detailed output is private and may reference recovered files:
+# Detailed restore output is private:
 sudo less /var/lib/homelab-recovery/latest.log
 ```
-
-Read-only health checks now include recovery verification, bringing the total to 18. Independent outage monitoring is a separate task: [external monitoring setup](monitoring/EXTERNAL_MONITORING.md).
-
-See [the 2026-10-11 recovery report](reports/2026-10-11-backup-recovery.md) for integrity-check results and remaining work. Keep the repository password in a secure location outside this server so recovery does not depend on its local Backrest configuration.
-
----
-
-# Matrix Database Backups
-
-`homelab-matrix-backup.timer` creates a consistent PostgreSQL custom-format dump hourly, with up to three minutes of scheduling delay and a catch-up run after boot. It uses `pg_dump` inside `matrix-postgres`; Synapse stays running. The latest complete dump is `data/matrix/database-backup/synapse.dump` (root-only directory 0700/file 0600). A failed dump keeps the previous complete copy. A lock prevents overlapping runs, and a validated temporary dump replaces the final file atomically.
-
-Backrest already includes this directory through `/userdata/homelab`. Its daily snapshots preserve previous dump versions according to existing retention. The latest local dump normally limits database loss to roughly one hour; a daily Backrest snapshot may contain a dump roughly one day old, plus up to an hour of dump timing. Both copies currently share the server's storage. The raw live `data/matrix/postgres` files remain included but are not the verified database recovery source.
-
-The monitor and `!status` check dump presence, size, and age; a missing/empty dump, a timestamp over five minutes in the future, or a dump older than two hours produces a critical alert. This freshness check does not revalidate the entire archive each run. Repeat the isolated restore test periodically and after database/image changes.
-
-```bash
-# Create a fresh dump through the installed service:
-sudo systemctl start homelab-matrix-backup.service
-sudo journalctl -u homelab-matrix-backup.service --since today
-systemctl list-timers homelab-matrix-backup.timer
-
-# Test the latest local dump in a disposable PostgreSQL container:
-sudo python3 -B scripts/verify_matrix_db.py
-
-# Test the newest Backrest snapshot including its database dump:
-sudo python3 -B scripts/verify-backup.py --matrix-db
-```
-
-The isolated verifier reuses the running PostgreSQL image, creates a separate container with no network/host ports, no production mounts, and 512 MiB of temporary database storage. It restores in a single transaction, then checks Matrix schema and row counts. It does not start Synapse. Increase its explicit resource limits after reviewing database growth if the test database no longer fits.
-
-For a real rebuild, restore the dump together with the corresponding Synapse configuration, signing key, media store, and Matrix `.env`. Compose recreates the `synapse` database role from the saved environment. The dump contains the single Synapse database, not cluster-wide roles/tablespaces; current Synapse uses its Compose-provisioned role and `plpgsql` only. Before a production restore, stop Synapse writes, prepare an empty database on a compatible PostgreSQL version, and review the target carefully. The supplied scripts intentionally perform test restores only.
-
-To install the dump timer after rebuilding:
-
-Prefer `ansible-playbook scheduled-jobs.yml` from `ansible/` after restoring runtime prerequisites and starting Matrix. This also installs monitoring and the status listener; see [Ansible scheduled jobs](ansible/README.md#monitoring-and-database-backup-jobs). For manual installation:
-
-```bash
-sudo install -d -m 0700 data/matrix/database-backup
-sudo systemd-analyze verify monitoring/homelab-matrix-backup.service monitoring/homelab-matrix-backup.timer
-sudo install -m 0644 monitoring/homelab-matrix-backup.service monitoring/homelab-matrix-backup.timer /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now homelab-matrix-backup.timer
-sudo systemctl start homelab-matrix-backup.service
-```
-
-The unit's absolute paths match this host. Update them when moving the repository. References: [PostgreSQL consistent dumps](https://www.postgresql.org/docs/16/app-pgdump.html), [transactional restores](https://www.postgresql.org/docs/16/app-pgrestore.html).
-
----
 
 # USB Backup Copy
 
@@ -319,7 +207,7 @@ systemctl list-timers homelab-monitor.timer
 sudo python3 -B scripts/monitor.py --check
 ```
 
-The legacy Matrix status timer is disabled for Telegram-only monitoring. Use `/status` or `!status` in the monitoring bot private chat for a fresh report, including RAM. The Menu button lists `/status`; its separate timer polls every 15 seconds. See [monitoring setup](monitoring/README.md) for configuration, installation, and coverage limits. Use `btop` and `df -h` for manual resource checks.
+Use `/status` or `!status` in the monitoring bot private chat for a fresh report, including RAM. The Menu button lists `/status`; its separate timer polls every 15 seconds. See [monitoring setup](monitoring/README.md) for configuration, installation, and coverage limits. Use `btop` and `df -h` for manual resource checks.
 
 # Ansible Host Preparation
 
@@ -346,6 +234,6 @@ ansible-playbook homepage.yml
 
 This deploys only the Homepage Compose project and verifies `https://dashboard.home.arpa` through DNS/Caddy with trusted local TLS. It requires restored Homepage configuration and the existing Caddy CA/network. Installed images are reused; changed configuration can recreate the container. See [Homepage deployment prerequisites](ansible/README.md#homepage-deployment).
 
-Equivalent dedicated playbooks exist for all eleven core Compose projects; see
+Equivalent dedicated playbooks exist for all ten core Compose projects; see
 [component prerequisites and checks](ansible/README.md). Hermes and SmallTV retain
 their separate deployment procedures linked above.

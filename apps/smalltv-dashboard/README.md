@@ -119,14 +119,14 @@ docker compose -f compose.yaml up -d --build
 ```
 
 The original monitor still collects results every five minutes. Exporting its
-snapshot more often does not perform extra checks or send Matrix messages.
-The Services screen counts the configured twelve core container checks and
-two HTTP checks (Matrix and Vaultwarden). Containers without a configured
+snapshot more often does not perform extra checks or send Telegram messages.
+The Services screen counts the configured ten core container checks and
+one Vaultwarden HTTP check. Containers without a configured
 Docker health check are checked for running status only. Other application
 projects and the personal-agent stack are outside this monitor's current scope.
 
 Backups shows the age of the last successful real Backrest backup when the
-existing result reports that age, the database-dump status (`DB`), and the
+existing result reports that age, the backup-job status (`JOB`), and the
 isolated recovery-verification result (`TEST`). That result does not validate
 the incomplete external USB copy. If the latest backup check fails without
 reporting a usable success age, the main value is `--`, with an alert status.
@@ -134,7 +134,7 @@ An initial recovery run is shown as unknown, not as a successful restore.
 
 Snapshots older than fifteen minutes are marked `STALE`; missing, malformed or
 future-dated snapshots do not display a healthy status. The exporter does not
-modify the original monitoring schedule, state, queue or Matrix delivery.
+modify the original monitoring schedule, state, queue or Telegram delivery.
 Existing API consumers retain `/screen.json` and `/screen-v2.json`; the new
 `/dashboard.json` endpoint adds the two monitoring pages. The weather response
 layout phase now follows a 120-second cycle.
@@ -155,14 +155,14 @@ screen alerts. Critical issues use a red overlay, warnings and unknown results
 use yellow, and recovery uses green. Problems display for fifteen seconds and
 recovery for eight seconds; native firmware then restores the selected theme.
 The source still updates on the existing monitor's five-minute cadence.
-Coverage includes configured containers, Matrix/Vaultwarden HTTP health,
+Coverage includes configured containers, Vaultwarden HTTP health,
 backup/dump/restore results, disk status and missing/stale monitoring data.
 
 Alerts appear on state changes; unchanged issues remind after six hours.
 Critical changes take priority over warnings, then recoveries. Quiet hours
 leave the last notified levels untouched, so morning evaluation shows only
 currently relevant changes and reminders, not problems that appeared and
-resolved entirely overnight. Screen alerts are independent of Matrix delivery.
+resolved entirely overnight. Screen alerts are independent of Telegram delivery.
 
 Deduplication state is `/state/alerts.json`, mounted from ignored
 `data/smalltv-dashboard`, directory 0700 and file 0600, owned by UID/GID 65534.

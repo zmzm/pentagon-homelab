@@ -62,7 +62,7 @@ its status rather than holding a long tool call open. Interrupted runs are marke
 for review and never replayed automatically. Plans are at most 40 KB each in API results.
 
 The gateway classifies submission as CONFIRM and task/status reads as READ. The trusted
-Matrix approval listener executes approved requests and polls their specific run, delivering
+Telegram approval listener executes approved requests and polls their specific run, delivering
 completed plans to the same room as full UTF-8 Markdown attachments plus one deterministic
 completion notice. Attachments use only the gateway-redacted API response; raw files in
 this adapter's state directory are never attached. Incomplete delivery retains complete
@@ -101,7 +101,7 @@ alone does not catch that failure; the native preflight exercises the effective 
 Read rules are evaluated relative to the project. The read tool is enabled while
 `external_directory` constrains absolute access to the snapshot and the two knowledge
 directories; the preflight checks both allowed and denied real reads.
-Live GLM planning requires user approval of a concrete task in Matrix.
+Live GLM planning requires user approval of a concrete task in Telegram.
 
 OpenCode runtime overrides and output-path permission rules follow its
 [configuration](https://opencode.ai/docs/config/) and
@@ -120,7 +120,7 @@ exist and run `docker compose config --quiet` from apps/hermes. Rebuild/recreate
 flowforge-api according to the repository rollout procedure, preserving all state
 and allowing any active planning/delivery work to finish. Run the native planning
 preflight after rollout; unit tests do not establish deployed OpenCode tool behavior.
-No production task, approval, paid planning call or Matrix event is required for the
+No production task, approval, paid planning call or Telegram event is required for the
 source/unit checks above.
 
 ## Hermes operational knowledge
@@ -135,7 +135,7 @@ permission is needed.
 
 The adapter was rebuilt/recreated on 2026-10-26. Gateway task listing and the native
 OpenCode tool preflight passed; the production queue and prior run records were
-unchanged. No model call or live Matrix attachment test was part of that rollout.
+unchanged. No model call or live transport attachment test was part of that historical rollout.
 
 ## Read-only project inspector
 
@@ -186,7 +186,7 @@ both at the installed command path and its configured native path for preflight.
 The inspector writes no persisted records and reads current queues without
 recovery/migration. New APIs/MCP tools and policy/configuration are additive;
 the strict old gateway/broker policy readers require removing `flowforgeReadProjects`
-on rollback. Planning approvals, task hashes, private run records and Matrix
+on rollback. Planning approvals, task hashes, private run records and Telegram
 delivery contracts remain unchanged. See [Hermes guidance](../hermes/README.md#flowforge-project-inspection)
 for tool selection, deployment and compatibility. This inspector extension was
 deployed on 2026-10-26 after user authorization; native registration and all six
@@ -235,9 +235,8 @@ task outcome tracking. See the [ownership and consumer map](execution-boundary.m
 
 The path is user → Hermes → gateway approval → FlowForge native execution →
 gateway → **Telegram relay** → user. Matrix is not an active transport; its old
-records/readers are retained for historical compatibility. Telegram currently
-inherits reconciliation and rendering helpers from historically named
-`matrix-approvals.mjs`/`matrix-approval-messages.mjs`; changes there also affect
+records/readers are retained for historical compatibility. Telegram uses transport-neutral reconciliation and rendering helpers in
+`approval-relay.mjs`/`approval-messages.mjs`; changes there also affect
 the active Telegram path.
 
 The existing Hermes tool arguments remain unchanged:
@@ -367,7 +366,7 @@ Future deployment, requiring separate authorization:
    rejected by API 2. The new gateway refuses API 1 before POST.
 4. Build/recreate `pentagon-gateway` and `telegram-approvals`; reload Hermes only
    if updating its bridge description. Preserve relay offsets, delivery claims,
-   gateway approvals/audit and all tokens. Matrix deployment is not part of this
+   gateway approvals/audit and all tokens. Transport deployment is not part of this
    topology. No planner permission expansion or broker change is required.
 5. Verify Compose quietly, API 2 capability, archival/current status reads and
    safe logs. A real task or Telegram event requires its own authorization.

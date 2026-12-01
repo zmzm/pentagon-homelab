@@ -29,12 +29,11 @@ and the [backup recovery report](reports/2026-10-11-backup-recovery.md).
 | --- | --- |
 | `apps/backrest` | Restic backup UI and local repository management |
 | `apps/caddy` | Reverse proxy and internal TLS |
-| `apps/cloudflared` | Outbound Cloudflare Tunnel for public Matrix HTTP access |
+| `apps/cloudflared` | Outbound Cloudflare Tunnel for the external application |
 | `apps/flowforge` | Planning-only API and read-only inspector around the external runner |
-| `apps/hermes` | Personal agent, Matrix conversation, memory, skills and schedules |
+| `apps/hermes` | Personal agent, Telegram conversation, memory, skills and schedules |
 | `apps/homepage` | Service dashboard |
-| `apps/matrix` | Synapse homeserver and PostgreSQL database |
-| `apps/pentagon-gateway` | Tool policy, audit, approvals, Docker broker and Matrix approval relay |
+| `apps/pentagon-gateway` | Tool policy, audit, approvals, Docker broker and Telegram approval relay |
 | `apps/pihole` | DNS filtering and local DNS records |
 | `apps/pihole-adapter` | Pi-hole summary API for Homepage and SmallTV |
 | `apps/portainer` | Docker management UI |
@@ -43,8 +42,8 @@ and the [backup recovery report](reports/2026-10-11-backup-recovery.md).
 | `apps/vaultwarden` | Bitwarden-compatible password manager |
 | `apps/watchtower` | Scheduled image updates for opted-in containers |
 
-The eleven core Compose projects have [Ansible deployment playbooks](ansible/README.md).
-Hermes, the gateway, broker, Matrix approval relay and FlowForge services share
+The ten core Compose projects have [Ansible deployment playbooks](ansible/README.md).
+Hermes, the gateway, broker, Telegram approval relay and FlowForge services share
 [the Hermes Compose project](apps/hermes/docker-compose.yml); follow the
 [Hermes operating guide](apps/hermes/README.md) for deployment and tool contracts.
 SmallTV has its own [Compose project and device setup](apps/smalltv-dashboard/README.md).
@@ -53,16 +52,14 @@ The Interview Assistant Caddy route points to an application managed outside thi
 ## Access and monitoring
 
 Local HTTP services use `home.arpa` names through Pi-hole and Caddy.
-Matrix is accessed at `https://matrix.pentagonlab.org` through Cloudflare Tunnel
-behind CGNAT. There is no configured TURN relay or MatrixRTC backend;
-see [domain routing](DOMAINS.md).
+Cloudflare Tunnel serves the external application at `vladjik.dev`; see [domain routing](DOMAINS.md).
 
-Host systemd jobs provide five-minute health checks, Matrix `!status` responses,
-hourly PostgreSQL dumps and weekly isolated recovery verification.
+Host systemd jobs provide five-minute health checks, private Telegram `/status`
+responses and weekly isolated backup/Vaultwarden recovery verification.
 [Monitoring configuration](monitoring/README.md) defines coverage and evidence limits;
-the twelve configured container checks exclude the Hermes stack and SmallTV.
-Independent external monitoring remains [deferred](monitoring/EXTERNAL_MONITORING.md).
-SmallTV consumes an allowlisted summary through a separate thirty-second exporter.
+the ten configured container checks exclude Hermes and SmallTV. External monitoring
+remains [deferred](monitoring/EXTERNAL_MONITORING.md). SmallTV consumes an allowlisted
+summary through a separate thirty-second exporter.
 
 Backrest stores encrypted snapshots locally. The attempted USB copy is incomplete
 and unverified after device failures; it is not a recovery source.
@@ -76,5 +73,7 @@ provisioning and deployment automation; `scripts/` and `monitoring/` hold host j
 
 Persistent `data/`, local `backups/`, real `apps/*/.env` files and private Ansible
 Vault files are ignored by Git. Tracked `.env.example` files document settings for
-Matrix, Portainer, the Pi-hole adapter and Hermes. Restore runtime secrets and data
+Portainer, the Pi-hole adapter and Hermes. Restore runtime secrets and data
 before deployment; a checkout alone is insufficient for recovery.
+
+Matrix retirement is implemented in the repository; [host application and archive gates](docs/matrix-retirement.md) are a separate stage. Historical reports remain dated evidence.

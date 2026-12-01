@@ -22,8 +22,8 @@ host measurement. For a supported service, continue the procedure below.
 
 1. Identify the service from the request. Reuse a stable session_id and the
    original user_request for every personal MCP call, including discovery.
-   If a name could mean multiple services (for example "Matrix" could mean the
-   homeserver or database), ask one concise question in English and stop before
+   If a name could mean multiple services (for example "Vaultwarden access" could mean the
+   application or reverse proxy), ask one concise question in English and stop before
    discovery or steps 2–5.
    Wait for an actual user reply choosing the target; do not choose both on the
    user's behalf. In a one-shot or non-interactive session, put the question in

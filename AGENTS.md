@@ -16,7 +16,7 @@
   policy, approvals, and audit. The [broker](apps/pentagon-gateway/src/broker.mjs)
   alone handles Docker for this stack. The
   [Telegram relay](apps/pentagon-gateway/src/telegram-approvals.mjs) verifies approval
-  events and delivers results; Matrix code remains historical/shared compatibility.
+  events and delivers results using neutral approval reconciliation/messages.
   The [FlowForge adapter](apps/flowforge/adapter.py) delegates planning to the existing
   runner. The separate executor container runs FlowForge's native `flowforge_service`
   for explicitly approved production tasks; keep its writable mounts and token
@@ -37,7 +37,7 @@
 For homelab architecture, services, operations, recovery, or incident questions,
 use Knowledge Router's separate homelab corpus. With the personal-agent MCP
 tools, call `knowledge_search` with `project:"homelab"`, for example
-`{"query":"How are Matrix database backups configured?","project":"homelab"}`.
+`{"query":"How is weekly Backrest backup verification scheduled?","project":"homelab"}`.
 The default project searches coding guidance, not homelab documentation.
 
 For host CLI access, resolve `data/knowledge-homelab/current.json`'s `snapshotId`
@@ -110,5 +110,5 @@ and their evidence limits; unit checks do not require live service restarts or
 paid calls. Report actual check scope and distinguish implementation, testing,
 deployment and live acceptance. Continue work within existing task authorization
 without repeated permission requests. Documentation alone does not authorize
-service deployment/restarts, paid calls, index rebuilds, or Matrix user events
+service deployment/restarts, paid calls, index rebuilds, or Telegram user events
 and session resets.
