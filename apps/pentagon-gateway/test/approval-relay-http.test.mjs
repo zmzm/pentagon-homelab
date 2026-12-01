@@ -2,12 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { jsonClient } from '../src/approval-relay-http.mjs';
-import { jsonClient as relayJsonClient } from '../src/matrix-approvals.mjs';
-
-test('the relay retains the same named jsonClient export', () => {
-  assert.equal(relayJsonClient, jsonClient);
-});
-
 async function fixture(t, respond) {
   const requests = [];
   const server = http.createServer(async (req, res) => {
@@ -35,49 +29,16 @@ async function fixture(t, respond) {
   return { base: `http://127.0.0.1:${server.address().port}`, requests };
 }
 
-test('Matrix client paths use the prefix and JSON while media uploads bypass it with exact binary bytes', async (t) => {
+test('gateway client sends exact JSON and authorization without a transport prefix', async (t) => {
   const f = await fixture(t, (_req, res) => res.end('{"received":true}'));
-  const client = jsonClient(f.base, 'fixture-token', '/_matrix/client/v3');
-  const payload = { msgtype: 'm.notice', body: 'UTF-8: żółw 🐢', nested: { approved: false } };
-  const bytes = Buffer.from([0, 255, 128, 34, 10, 13]);
-  assert.deepEqual(await client('PUT', '/rooms/room/send/m.room.message/txn', payload), {
-    received: true,
-  });
-  assert.deepEqual(
-    await client('POST', '/_matrix/media/v3/upload?filename=plan.md', bytes, {
-      contentType: 'text/markdown; charset=utf-8',
-    }),
-    { received: true },
-  );
-  await client('GET', '/sync?timeout=0');
-  await client('GET', '/_matrix/media-other');
-  await jsonClient(f.base, 'gateway-token')('POST', '/approvals/id', { approve: true });
-
-  assert.deepEqual(
-    f.requests.map((req) => [req.method, req.path]),
-    [
-      ['PUT', '/_matrix/client/v3/rooms/room/send/m.room.message/txn'],
-      ['POST', '/_matrix/media/v3/upload?filename=plan.md'],
-      ['GET', '/_matrix/client/v3/sync?timeout=0'],
-      ['GET', '/_matrix/client/v3/_matrix/media-other'],
-      ['POST', '/approvals/id'],
-    ],
-  );
+  const client = jsonClient(f.base, 'fixture-token');
+  const payload = { approve: true, operator: 'telegram:123456' };
+  assert.deepEqual(await client('POST', '/approvals/id', payload), { received: true });
+  assert.equal(f.requests[0].path, '/approvals/id');
   assert.deepEqual(f.requests[0].body, Buffer.from(JSON.stringify(payload)));
-  assert.deepEqual(f.requests[1].body, bytes);
-  assert.equal(f.requests[2].body.length, 0);
-  assert.deepEqual(f.requests[4].body, Buffer.from('{"approve":true}'));
-  for (const [index, req] of f.requests.entries()) {
-    assert.equal(
-      req.headers.authorization,
-      `Bearer ${index === 4 ? 'gateway-token' : 'fixture-token'}`,
-    );
-    assert.equal(
-      req.headers['content-type'],
-      index === 1 ? 'text/markdown; charset=utf-8' : 'application/json',
-    );
-    assert.equal(req.headers['user-agent'], 'Pentagon-Approval-Relay/1.0');
-  }
+  assert.equal(f.requests[0].headers.authorization, 'Bearer fixture-token');
+  assert.equal(f.requests[0].headers['content-type'], 'application/json');
+  assert.equal(f.requests[0].headers['user-agent'], 'Pentagon-Approval-Relay/1.0');
 });
 
 test('redirects are rejected without following or retrying the request', async (t) => {

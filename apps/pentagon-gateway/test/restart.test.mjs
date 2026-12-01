@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { restartService, RESTART_TIMEOUT_MS, VERIFICATION_WINDOW_MS } from '../src/restart.mjs';
 import { createBroker, dockerRequest } from '../src/broker.mjs';
 import { createGateway } from '../src/server.mjs';
-import { ApprovalRelay } from '../src/matrix-approvals.mjs';
+import { TelegramApprovalRelay } from '../src/telegram-approvals.mjs';
 
 const env = {
   GATEWAY_TOKEN: 'a'.repeat(32),
@@ -220,24 +220,22 @@ test('approved gateway/broker/relay flow stores and reports verification, never 
       );
       const messages = [];
       const relayState = {
-        since: 'cursor',
+        version: 1,
+        offset: 1,
         prompts: { [id]: { decision: { approve: true }, executionAttempted: true } },
       };
-      const relay = new ApprovalRelay({
-        room: '!test:local',
+      const relay = new TelegramApprovalRelay({
+        chat: '123456',
         users: ['tester'],
         state: relayState,
         save: () => {},
         gateway: async (method, path, data) => (await client(method, path, data)).data,
-        matrix: async (method, path, data) => {
-          if (path.startsWith('/sync?')) {
-            return { next_batch: 'next' };
-          }
-          if (method === 'GET') {
+        telegram: async (method, payload) => {
+          if (method === 'getUpdates') {
             return [];
           }
-          messages.push(data.body);
-          return { event_id: '$result' };
+          messages.push(payload.text);
+          return { message_id: 1, chat: { id: 123456, type: 'private' } };
         },
       });
       await relay.tick();

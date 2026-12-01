@@ -50,48 +50,6 @@ export function compactMessage(title, paragraphs = []) {
   };
 }
 
-export function approvalControls(style) {
-  if (style === 'text-emoji-v1') {
-    return [
-      ['approve', '✅ Approve'],
-      ['reject', '❌ Reject'],
-    ];
-  }
-  if (style === 'text-v1') {
-    return [
-      ['approve', 'Approve'],
-      ['reject', 'Reject'],
-    ];
-  }
-  if (style === undefined) {
-    return [
-      ['approve', '✅'],
-      ['reject', '❌'],
-    ];
-  }
-  return []; // Unknown retained styles cannot authorize a reaction.
-}
-
-export function approvalPrompt(request, description, controlStyle) {
-  const expiry = new Date(request.expiresAt).toISOString();
-  const controls =
-    (controlStyle === 'text-emoji-v1'
-      ? 'Tap ✅ Approve to approve this exact action, or ❌ Reject to reject.'
-      : controlStyle === 'text-v1'
-        ? 'Tap Approve to approve this exact action, or Reject to reject.'
-        : 'Tap ✅ to approve this exact action, or ❌ to reject.') +
-    ' Your tap takes effect immediately; removing a reaction does not undo it.';
-  const fallback = `Text fallback:\n!approve ${request.id}\n!reject ${request.id}`;
-  return {
-    body: `🔐 Approval required\n\n${description}\n\nExpires: ${expiry}\nApproval: ${request.id}\n\n${controls}\n\n${fallback}`,
-    formatted_body:
-      '<p><strong>🔐 Approval required</strong></p>' +
-      `<pre><code>${html(description)}</code></pre>` +
-      `<p>Expires: ${html(expiry)}<br>Approval: <code>${html(request.id)}</code></p>` +
-      `<p>${html(controls)}</p><pre><code>${html(fallback)}</code></pre>`,
-  };
-}
-
 export function requestSummary(request) {
   const args = request.arguments;
   if (request.tool === 'homelab.restartService') {
@@ -190,39 +148,6 @@ export function argumentRows(value, depth = 0, friendlyLabels = false) {
                 ? 'Empty object ({})'
                 : String(value);
   return { body: text, formatted_body: html(text).replace(/\n/g, '<br>') };
-}
-
-export function approvalRequest(request, controlStyle) {
-  const summary = requestSummary(request);
-  const args = argumentRows(request.arguments);
-  const keys = Object.fromEntries(approvalControls(controlStyle));
-  const choice = `Choose ${keys.approve} to allow this exact action, or ${keys.reject} to cancel.`;
-  const guard = 'Your first choice takes effect immediately. Removing a reaction will not undo it.';
-  const expiry = new Date(request.expiresAt);
-  const localExpiry =
-    new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'Europe/Warsaw',
-      dateStyle: 'medium',
-      timeStyle: 'short',
-    }).format(expiry) + ' (Warsaw time)';
-  const commands = `!approve ${request.id}\n!reject ${request.id}`;
-  const reference = `Reference: ${request.id}\nExact expiry (UTC): ${expiry.toISOString()}`;
-  return {
-    body:
-      `${summary.title}\n\n${summary.request}\n\nWhat will happen: ${summary.effect}\n\n` +
-      `You asked:\n${request.context.userRequest}\n\nTool: ${request.tool}\nAction details: ${args.body}\n\n` +
-      `${choice}\n${guard}\n\nExpires: ${localExpiry}\n\n${reference}\nIf the chips do not work, send:\n${commands}`,
-    formatted_body:
-      `<p><strong>${html(summary.title)}</strong></p><p>${html(summary.request)}</p>` +
-      `<p><strong>What will happen:</strong> ${html(summary.effect)}</p>` +
-      `<p><strong>You asked:</strong></p><blockquote>${html(request.context.userRequest).replace(/\n/g, '<br>')}</blockquote>` +
-      `<p><strong>Tool:</strong> <code>${html(request.tool)}</code></p>` +
-      `<p><strong>Action details:</strong></p>${args.formatted_body}` +
-      `<p>${html(choice)}<br>${html(guard)}</p><p>Expires: ${html(localExpiry)}</p>` +
-      '<details><summary>Reference and text commands</summary>' +
-      `<p>${html(reference).replace(/\n/g, '<br>')}</p><p>If the chips do not work, send:</p>` +
-      `<pre><code>${html(commands)}</code></pre></details>`,
-  };
 }
 
 export function compactApprovalResult(id, record) {

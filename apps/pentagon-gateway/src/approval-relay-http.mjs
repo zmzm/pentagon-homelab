@@ -2,7 +2,7 @@ import { bounded } from './common.mjs';
 
 export function jsonClient(base, token, prefix = '') {
   return async (method, path, payload, { contentType = 'application/json' } = {}) => {
-    const response = await fetch(base + (path.startsWith('/_matrix/media/') ? '' : prefix) + path, {
+    const response = await fetch(base + prefix + path, {
       method,
       headers: {
         authorization: `Bearer ${token}`,
