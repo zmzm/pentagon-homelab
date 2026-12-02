@@ -1,7 +1,9 @@
 # Recovery schedule preparation — 2026-12-02
 
 Preparation for the priority [monitoring follow-up](../monitoring/README.md#follow-up-sessions).
-Installation and initial restore verification remain pending separate authorization.
+The initial preparation below is retained as historical evidence. The owner later
+authorized installation and the first isolated restore verification; see the
+[live rollout report](2026-12-02-recovery-schedule-rollout.md).
 
 ## Observed evidence
 
