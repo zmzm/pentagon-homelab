@@ -72,6 +72,12 @@ Validation on 2026-10-19: syntax, preview, deployment, and repeat passed with `c
 
 ## Homepage deployment
 
+Legacy procedure: the owner retired Homepage on 2026-12-02 and does not plan to
+use it. Do not include this playbook in normal deployment/recovery. The definition
+and historical validation below are retained; explicitly running it can recreate
+the retired container. Related Caddy/DNS/widget cleanup is pending. The shared
+`homelab_homepage_ca_path` is still used by other services and must be preserved.
+
 ```bash
 cd ~/Projects/pentagon-homelab/ansible
 ansible-playbook homepage.yml --syntax-check

@@ -18,10 +18,14 @@ Clients / browsers
  │      │               │               │               │              │
  ▼      ▼               ▼               ▼               ▼              ▼
 Vaultwarden        Portainer        Homepage        Backrest        Pi-hole
-(passwords)        (Docker UI)      (dashboard)     (backups)       (DNS UI)
+(passwords)        (Docker UI)       (retired)      (backups)       (DNS UI)
 ```
 
 `interview-assistant.home.arpa` is still present in the Caddyfile and points to `nextapp:4000`, but there is no local `apps/nextapp` compose project in this repository.
+
+Homepage was intentionally retired by the owner on 2026-12-02 and is no longer
+deployed or monitored. Its retained route and deployment assets are legacy
+configuration awaiting coordinated cleanup, not an expected running application.
 
 ---
 
@@ -129,7 +133,7 @@ vault.home.arpa                → vaultwarden:80
 docker.home.arpa               → portainer:9000
 pihole.home.arpa               → 100.89.74.43:8081
 interview-assistant.home.arpa  → nextapp:4000
-dashboard.home.arpa            → homepage:3000
+dashboard.home.arpa            → homepage:3000 (retired; legacy route retained)
 backrest.home.arpa             → backrest:9898
 ```
 
@@ -141,10 +145,10 @@ backrest.home.arpa             → backrest:9898
 caddy           → reverse proxy
 vaultwarden     → password manager
 pihole          → DNS and ad blocking
-pihole-adapter  → Homepage Pi-hole summary API adapter
+pihole-adapter  → Pi-hole summary API for SmallTV (legacy Homepage integration)
 unbound         → recursive DNS resolver
 portainer       → Docker management UI
-homepage        → service dashboard
+homepage        → retired; absent and excluded from monitoring
 backrest        → Restic backup UI
 cloudflared     → Cloudflare tunnel
 watchtower      → automated container updates
@@ -154,7 +158,7 @@ watchtower      → automated container updates
 
 # Lightweight Monitoring
 
-`homelab-monitor.timer` checks disk, ten configured core containers, Vaultwarden
+`homelab-monitor.timer` checks disk, nine configured core containers, Vaultwarden
 and Backrest HTTPS endpoints, local Pi-hole DNS, Unbound resolution, Backrest history
 and weekly recovery results every five minutes. It logs changes/reminders locally
 and sends bounded Telegram summaries with allowlisted check names and next steps.

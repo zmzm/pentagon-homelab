@@ -8,7 +8,7 @@ reasons and next steps; it never forwards raw check messages.
 ## Coverage
 
 - Root disk: warning at 85%; critical at 95% or below 2 GiB free.
-- Ten core containers: missing, stopped and unhealthy are immediately reportable.
+- Nine core containers: missing, stopped and unhealthy are immediately reportable.
   `container_start_grace_seconds: 180` allows a recent Docker `StartedAt` while
   health is `starting`. During grace, `/status` and `--check` report a warning,
   automatic alerts/reminders for that container wait, and an existing incident is
@@ -29,6 +29,13 @@ reasons and next steps; it never forwards raw check messages.
   not hide failure or count as recovery evidence.
 - Weekly isolated backup/Vaultwarden recovery: failed, stale, future or stuck results.
 
+Homepage was intentionally retired by the owner on 2026-12-02 and is no longer
+monitored. Its old Telegram name remains readable for retained queue entries;
+removing a check does not send a false recovery or replay historical alerts.
+The atomic config update is read on the next timer run or fresh `/status`; no
+service restart is required. Retirement validation passed 56 offline monitoring
+tests plus a fixture check of the 16-check inventory, no false recovery and retained
+Homepage queue readability. The original 17-check live report remains historical.
 Hermes and SmallTV containers are outside this scope. Public routing, client-side DNS
 paths, TCP DNS, comprehensive DNS correctness, backup integrity beyond the isolated
 recovery test, and host availability from outside are not proved by these checks.
@@ -151,8 +158,9 @@ Dated [reports](../reports/) retain earlier deployment/acceptance observations.
 
 The December 2026 probe/notification changes were installed on 2026-12-02.
 See the [live acceptance report](../reports/2026-12-02-monitoring-live-acceptance.md)
-for observed checks and the two pre-existing Homepage/recovery issues. The configured
-inventory has 17 checks. The five-minute timer, 90-second service timeout, disk thresholds,
+for the original 17-check observation and two pre-existing Homepage/recovery issues.
+After the owner's subsequent Homepage retirement decision, the configured inventory
+has 16 checks. The recovery issue remains open. The five-minute timer, 90-second service timeout, disk thresholds,
 backup/recovery freshness limits and reminder interval are unchanged.
 
 Consumers are `monitor.py` (scheduled run and `--check`), `telegram_status.py`
@@ -202,9 +210,9 @@ Before a later authorized rollout:
 
 | Workstream | Preparation and decisions | Acceptance evidence |
 | --- | --- | --- |
-| Deployment evidence for this stage | Installed on 2026-12-02; see the linked live acceptance report. Keep future rollout reviews explicit about actual unit paths, prerequisites, local addresses and Telegram effects. | 17 checks execute, with 15 OK and two existing issues retained. TEST receipt and `/status` were confirmed by the user; two natural timer runs completed with code 0. Monitoring success does not imply the absent services/evidence have recovered. |
+| Original deployment evidence | Installed on 2026-12-02; see the linked live acceptance report. Keep future rollout reviews explicit about actual unit paths, prerequisites, local addresses and Telegram effects. | At acceptance: 17 checks, 15 OK and two existing issues retained. TEST receipt and `/status` were confirmed by the user; two natural timer runs completed with code 0. The later Homepage retirement reduces current coverage to 16 checks. |
 | Missing recovery schedule — priority | The deployed recovery service/timer are not installed and no result file exists. Inspect restore prerequisites and the intended installation procedure; authorize installation and any initial restore verification separately, including resource/time budget. | Correct units are installed/enabled, the next weekly run is scheduled, and a real isolated verification produces a valid success result. Do not fabricate status or disable the monitoring check. |
-| Homepage service/scope — priority | The configured `homepage` container does not exist. Decide whether the dashboard is still required. If required, inspect restored config/network and use its dedicated deployment procedure; if retired, explicitly document the scope change before adjusting monitoring. | The intended dashboard works, or an intentional retirement is documented consistently. No silent removal of a failing check to make monitoring green. |
+| Homepage retirement cleanup | Scope resolved by the owner on 2026-12-02: no future use, container check removed. Retained Compose/Ansible/data, Caddy route/default route check, DNS records and widget integration need a separate coordinated cleanup. Keep Pi-hole Adapter for SmallTV and the shared CA path used by other services. | No stale dashboard routing/check prerequisites or accidental explicit redeployment; unrelated services and retained delivery records remain valid. No Homepage recovery is planned. |
 | Independent monitoring and heartbeat | Choose a second device or external service, its notification account and a suitable reachable target. Specify heartbeat frequency, grace, maintenance windows and what constitutes a completed monitor run. Do not expose private dashboards just for probing. | An isolated missed-heartbeat scenario alerts without help from the homelab host. An external probe covers its intended route. Recovery is visible; a second notifier is considered if Telegram is a shared failure dependency. |
 | Disk and host resources | Read actual mounts, Docker/backup data locations, disk size/growth, inode use and available SMART data. Decide which filesystems must be mounted and which memory-pressure signals warrant intervention. | Missing mounts cannot silently fall back to checking the root filesystem; byte/inode exhaustion and applicable disk-health failures are modeled; thresholds fit observed capacity. No unapproved destructive storage tests. |
 | Additional application coverage | Decide whether Hermes/SmallTV and other currently container-only services are critical. Identify stable read-only readiness endpoints, expected bodies, auth boundaries, and a LAN/client-side DNS vantage point. Extend the Telegram name allowlist explicitly. | A process that runs but cannot serve its intended health endpoint is detected; checks do not invoke paid models, approve actions, write application data or leak credentials. |

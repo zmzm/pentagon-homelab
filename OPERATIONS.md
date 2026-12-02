@@ -228,11 +228,11 @@ ansible-playbook prepare.yml
 From `ansible/`:
 
 ```bash
-ansible-playbook homepage.yml --check --diff
-ansible-playbook homepage.yml
+ansible-playbook backrest.yml --check --diff
+ansible-playbook backrest.yml
 ```
 
-This deploys only the Homepage Compose project and verifies `https://dashboard.home.arpa` through DNS/Caddy with trusted local TLS. It requires restored Homepage configuration and the existing Caddy CA/network. Installed images are reused; changed configuration can recreate the container. See [Homepage deployment prerequisites](ansible/README.md#homepage-deployment).
+This deploys only the Backrest Compose project. Review its [deployment prerequisites](ansible/README.md) before applying it. Homepage was intentionally retired on 2026-12-02 and is no longer monitored; do not run the retained `homepage.yml` as part of normal recovery. Its legacy Caddy/DNS/widget configuration is pending coordinated cleanup.
 
 Equivalent dedicated playbooks exist for all ten core Compose projects; see
 [component prerequisites and checks](ansible/README.md). Hermes and SmallTV retain

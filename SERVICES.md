@@ -20,7 +20,7 @@ coverage, not a live health report; dated deployment evidence is linked separate
 | Service | Purpose | Domain | App Location | Data Location |
 |-------|-------|-------|-------|-------|
 | Pi-hole | DNS + ad blocker | `pihole.home.arpa` | `apps/pihole` | `data/pihole` |
-| Pi-hole Adapter | Pi-hole summary API for Homepage and SmallTV | internal | `apps/pihole-adapter` | none |
+| Pi-hole Adapter | Pi-hole summary API for SmallTV; legacy Homepage integration retained | internal | `apps/pihole-adapter` | none |
 | Unbound | Recursive DNS resolver | internal | `apps/unbound` | none |
 | Cloudflared | Cloudflare tunnel | external tunnel | `apps/cloudflared` | `data/cloudflared` |
 
@@ -38,13 +38,13 @@ coverage, not a live health report; dated deployment evidence is linked separate
 
 | Service | Purpose | Domain | App Location | Data Location |
 |-------|-------|-------|-------|-------|
-| Homepage | Service dashboard | `dashboard.home.arpa` | `apps/homepage` | `data/homepage` |
+| Homepage (retired 2026-12-02) | No future use; absent and excluded from monitoring by owner decision | `dashboard.home.arpa` (legacy route retained) | `apps/homepage` (retained) | `data/homepage` (retained) |
 
 ---
 
 # Monitoring
 
-`homelab-monitor.timer` checks disk, ten configured core containers, Vaultwarden and
+`homelab-monitor.timer` checks disk, nine configured core containers, Vaultwarden and
 Backrest HTTPS, local Pi-hole DNS, Unbound resolution, backup freshness and scheduled
 recovery evidence. A separate Telegram bot sends
 bounded alerts and answers private `/status` requests with fresh checks and RAM usage.
