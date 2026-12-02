@@ -1,4 +1,4 @@
-"""Outbound-only monitoring summaries; never forward check details to Telegram."""
+"""Outbound monitoring summaries with allowlisted names, reasons and next steps."""
 import datetime
 import html
 import json
@@ -24,6 +24,69 @@ CATEGORY_ICONS = {'Disk space': '💾', 'Backups': '🗄️', 'Database backup':
                   'Recovery verification': '🛟', 'Container engine': '🐳',
                   'Containers': '🐳', 'Service endpoints': '🌐',
                   'Health check': '🩺', 'TEST delivery': '🧪'}
+# Only these operator-approved names can leave the host automatically. Unknown
+# source keys keep category-only summaries; raw check messages are never copied.
+CHECK_LABELS = {
+    **LABELS,
+    **{'container:' + name: name for name in (
+        'caddy', 'unbound', 'pihole', 'pihole-adapter', 'homepage', 'portainer',
+        'vaultwarden', 'backrest', 'cloudflared', 'watchtower')},
+    'http:vaultwarden': 'Vaultwarden HTTP', 'http:backrest': 'Backrest HTTP',
+    'dns:pihole': 'Pi-hole local DNS', 'dns:unbound': 'Unbound recursive DNS',
+}
+REASONS = {
+    'problem': 'Health check reported a problem', 'check_failed': 'Check could not complete',
+    'container_stopped': 'Container is stopped, missing or unavailable',
+    'container_starting': 'Container readiness did not complete within startup grace',
+    'container_unhealthy': 'Docker healthcheck is unhealthy',
+    'http_failed': 'Expected HTTP response was not received',
+    'dns_failed': 'DNS query failed', 'dns_answer': 'DNS answer is missing or unexpected',
+    'recovered': 'Check is passing again',
+}
+MAX_DETAILS = 8
+
+
+def next_step(key):
+    if key.startswith('container:') or key == 'docker':
+        return 'Check container state and its local health log.'
+    if key.startswith('http:'):
+        return 'Check Caddy, the application and its TLS certificate.'
+    if key.startswith('dns:'):
+        return 'Check the resolver, DNS records and upstream connectivity.'
+    return {'disk': 'Check disk usage and available space.',
+            'backup': 'Inspect the latest real backup in Backrest.',
+            'backup:recovery': 'Inspect the private recovery verification log.',
+            'delivery-test': 'Inspect the isolated delivery test.'}[key]
+
+
+def valid_details(value):
+    return isinstance(value, list) and 0 < len(value) <= MAX_DETAILS and all(
+        isinstance(row, dict) and set(row) == {'key', 'level', 'reason'}
+        and isinstance(row['key'], str) and row['key'] in CHECK_LABELS
+        and isinstance(row['reason'], str) and row['reason'] in REASONS
+        and row['level'] in ('CRITICAL', 'WARNING', 'RECOVERED')
+        and (row['reason'] == 'recovered') == (row['level'] == 'RECOVERED')
+        for row in value)
+
+
+def project_details(messages, checks):
+    rows = []
+    for message in messages:
+        match = re.match(r'^(CRITICAL|WARNING|RECOVERED) \[([^\]\n]+)\] ', message)
+        if not match:
+            raise ValueError('Invalid alert transition')
+        level, key = match.groups()
+        if key not in CHECK_LABELS:
+            continue
+        reason = checks.get(key, {}).get('reason', 'problem')
+        if level == 'RECOVERED':
+            reason = 'recovered'
+        elif not isinstance(reason, str) or reason not in REASONS or reason == 'recovered':
+            reason = 'problem'
+        rows.append({'key': key, 'level': level, 'reason': reason})
+        if len(rows) == MAX_DETAILS:
+            break
+    return rows
 
 
 class QueueFull(RuntimeError):
@@ -122,14 +185,14 @@ def summary(messages):
             raise ValueError('Invalid alert transition')
         level, key = match.groups()
         label = LABELS.get(key, 'Containers' if key.startswith('container:') else
-                           'Service endpoints' if key.startswith('http:') else 'Health check')
+                           'Service endpoints' if key.startswith(('http:', 'dns:')) else 'Health check')
         pair = (level, label)
         counts[pair] = counts.get(pair, 0) + 1
     return '\n'.join(f'{level}: {label} ({count})' for (level, label), count in sorted(counts.items()))
 
 
 def message_text(item):
-    """Render only validated categories; keep the stored summary format unchanged."""
+    """Render fixed projections; never interpret free-text check messages."""
     if not valid_summary(item['summary']):
         raise ValueError('Invalid Telegram summary')
     stamp = datetime.datetime.fromtimestamp(item['created_at'], ZoneInfo('Europe/Warsaw'))
@@ -146,6 +209,17 @@ def message_text(item):
         lines = [CATEGORY_ICONS[category] + ' ' + html.escape(category)
                  + (f' × {count}' if count > 1 else '') for category, count in entries]
         parts.extend(['', heading, '<blockquote>' + '\n'.join(lines) + '</blockquote>'])
+    if 'details' in item:
+        if not valid_details(item['details']):
+            raise ValueError('Invalid Telegram alert details')
+        parts.extend(['', '<b>Checks and next steps</b>'])
+        for row in item['details']:
+            text = CHECK_LABELS[row['key']] + ': ' + REASONS[row['reason']]
+            if row['level'] != 'RECOVERED':
+                text += '. ' + next_step(row['key'])
+            parts.append(html.escape(text))
+        if sum(int(count) for _, _, count in rows) > len(item['details']):
+            parts.append('<i>Additional checks are listed in the local journal.</i>')
     parts.extend(['', '📋 <i>Details in the local journal.</i>',
                   '<tg-spoiler>Reference: ' + html.escape(item['id']) + '</tg-spoiler>'])
     text = '\n'.join(parts)
@@ -179,7 +253,8 @@ def load_state(path, config):
                 or not math.isfinite(item['retry_at']) or item['retry_at'] < 0
                 or type(item.get('created_at')) not in (int, float)
                 or not 0 <= item['created_at'] <= 253402300799
-                or not isinstance(item.get('summary'), str) or not valid_summary(item['summary'])):
+                or not isinstance(item.get('summary'), str) or not valid_summary(item['summary'])
+                or ('details' in item and not valid_details(item['details']))):
             raise ValueError('Invalid Telegram delivery state')
         if item['status'] == 'sending':
             item['status'] = 'uncertain'
@@ -201,8 +276,14 @@ def enqueue(state, messages, checks, now):
         projected = summary(messages)
         if not valid_summary(projected):
             raise ValueError('Invalid Telegram summary')
-        state['pending'].append({'id': uuid.uuid4().hex, 'summary': projected, 'created_at': now,
-                                 'status': 'queued', 'attempts': 0, 'retry_at': 0})
+        item = {'id': uuid.uuid4().hex, 'summary': projected, 'created_at': now,
+                'status': 'queued', 'attempts': 0, 'retry_at': 0}
+        details = project_details(messages, checks)
+        if details:
+            item['details'] = details
+        # Reject oversized projections before advancing reminder history.
+        message_text(item)
+        state['pending'].append(item)
     # Retain only level/timing per source key; free-text messages are unnecessary.
     state['checks'] = {key: {'level': check['level'], 'last_notified': check['last_notified']}
                        for key, check in checks.items()}

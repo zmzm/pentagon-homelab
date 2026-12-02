@@ -154,9 +154,10 @@ watchtower      → automated container updates
 
 # Lightweight Monitoring
 
-`homelab-monitor.timer` checks disk, ten configured core containers, Vaultwarden's
-HTTPS endpoint, Backrest history and weekly recovery results every five minutes.
-It logs detailed changes/reminders locally and sends bounded Telegram summaries.
+`homelab-monitor.timer` checks disk, ten configured core containers, Vaultwarden
+and Backrest HTTPS endpoints, local Pi-hole DNS, Unbound resolution, Backrest history
+and weekly recovery results every five minutes. It logs changes/reminders locally
+and sends bounded Telegram summaries with allowlisted check names and next steps.
 `homelab-telegram-status.timer` answers private `/status` requests with fresh checks
 and RAM usage. Telegram credentials, cursors and delivery claims remain separate
 from agent credentials/state. Hermes and SmallTV containers are outside this scope.

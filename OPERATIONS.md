@@ -200,7 +200,7 @@ external reachability. Record incidents with [the incident template](INCIDENT_TE
 
 # System Monitoring
 
-Automated checks run every five minutes through `homelab-monitor.timer`. Disk warnings start at 85% used; critical alerts start at 95% used or less than 2 GiB free. Backup, container and endpoint checks remain unchanged. Alerts go to the configured private Telegram chat and local journal. Telegram summaries omit free-text diagnostics; inspect the journal or run the read-only check below for details. The private credential file is `data/monitoring/telegram.env` (root-owned, mode 0600). Failed or ambiguous sends follow the bounded retry/review rules in the monitoring guide.
+Automated checks run every five minutes through `homelab-monitor.timer`. Disk warnings start at 85% used; critical alerts start at 95% used or less than 2 GiB free. Repository configuration also checks Vaultwarden/Backrest HTTPS, Pi-hole local records and Unbound A resolution. Container health `starting` has 180 seconds of grace; it does not establish recovery. Alerts go to the configured private Telegram chat and local journal. Telegram includes allowlisted names, fixed reasons and next steps, while omitting free-text diagnostics; inspect the journal or run the read-only check below for details. See [monitoring rollout and evidence limits](monitoring/README.md#configuration-compatibility-and-rollout) before applying repository changes. The private credential file is `data/monitoring/telegram.env` (root-owned, mode 0600). Failed or ambiguous sends follow the bounded retry/review rules in the monitoring guide.
 ```bash
 sudo journalctl -u homelab-monitor.service --since today
 systemctl list-timers homelab-monitor.timer

@@ -1,5 +1,6 @@
 {
   "reminder_hours": 6,
+  "container_start_grace_seconds": 180,
   "disk": {
     "path": "/",
     "warning_percent": 85,
@@ -21,9 +22,32 @@
   "http": [
     {
       "id": "vaultwarden",
+      "expected_status": 200,
       "url": "https://vault.home.arpa/alive",
       "resolve": "vault.home.arpa:443:127.0.0.1",
       "ca_file": "data/caddy/data/caddy/pki/authorities/local/root.crt"
+    },
+    {
+      "id": "backrest",
+      "url": "https://backrest.home.arpa/",
+      "expected_status": 200,
+      "resolve": "backrest.home.arpa:443:127.0.0.1",
+      "ca_file": "data/caddy/data/caddy/pki/authorities/local/root.crt"
+    }
+  ],
+  "dns": [
+    {
+      "id": "pihole",
+      "server": "127.0.0.1",
+      "port": 53,
+      "name": "vault.home.arpa",
+      "expected_addresses": ["192.168.0.185", "100.89.74.43"]
+    },
+    {
+      "id": "unbound",
+      "server": "127.0.0.1",
+      "port": 5335,
+      "name": "example.com"
     }
   ],
   "backrest": {

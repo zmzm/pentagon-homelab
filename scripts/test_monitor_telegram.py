@@ -115,6 +115,74 @@ class TelegramState(unittest.TestCase):
         with self.assertRaises(ValueError):
             telegram.message_text(item)
 
+    def test_details_use_fixed_names_reasons_and_actions_without_raw_messages(self):
+        checks = {'http:vaultwarden': {'reason': 'http_failed'},
+                  'dns:pihole': {'reason': 'dns_answer'},
+                  'container:caddy': {'reason': 'container_starting'}}
+        checks = {key: {**value, 'level': 'critical', 'last_notified': 1000} for key, value in checks.items()}
+        messages = [f'CRITICAL [{key}] {TOKEN} https://private.test /private/path' for key in checks]
+        messages.append('CRITICAL [http:PRIVATE-NAME] private')
+        telegram.enqueue(self.state, messages, checks, 1000)
+        item = self.state['pending'][-1]
+        text = telegram.message_text(item)
+        self.assertIn('Vaultwarden HTTP: Expected HTTP response was not received', text)
+        self.assertIn('Check Caddy, the application and its TLS certificate.', text)
+        self.assertIn('Pi-hole local DNS: DNS answer is missing or unexpected', text)
+        self.assertIn('caddy: Container readiness did not complete', text)
+        for secret in (TOKEN, 'PRIVATE', 'https:', '/private'):
+            self.assertNotIn(secret, text)
+        self.assertEqual(len(item['details']), 3)
+        self.assertTrue(telegram.valid_details(item['details']))
+
+    def test_unknown_reason_is_generic_and_recovery_has_no_repair_instruction(self):
+        for reason in (TOKEN, ['not-a-code'], 'recovered'):
+            telegram.enqueue(self.state, ['CRITICAL [http:vaultwarden] private'],
+                             {'http:vaultwarden': {'reason': reason, 'level': 'critical', 'last_notified': 1000}}, 1000)
+            text = telegram.message_text(self.state['pending'][-1])
+            self.assertIn('Health check reported a problem', text)
+            self.assertNotIn(TOKEN, text)
+        telegram.enqueue(self.state, ['RECOVERED [http:vaultwarden] private'], {}, 1001)
+        text = telegram.message_text(self.state['pending'][-1])
+        self.assertIn('Vaultwarden HTTP: Check is passing again', text)
+        self.assertNotIn('Check Caddy', text)
+
+    def test_legacy_queue_and_new_details_load_without_replaying_interrupted_sends(self):
+        legacy = self.state['pending'][0]
+        legacy.pop('details', None)
+        telegram.enqueue(self.state, ['CRITICAL [dns:pihole] private'],
+                         {'dns:pihole': {'reason': 'dns_failed', 'level': 'critical', 'last_notified': 1001}}, 1001)
+        self.state['pending'][-1]['status'] = 'sending'
+        monitor.save_state(self.path, self.state)
+        loaded = telegram.load_state(self.path, CONFIG)
+        self.assertNotIn('details', loaded['pending'][0])
+        self.assertIn('Disk space', telegram.message_text(loaded['pending'][0]))
+        self.assertEqual(loaded['pending'][-1]['status'], 'uncertain')
+        self.assertIn('Service endpoints', loaded['pending'][-1]['summary'])
+        self.assertIn('Pi-hole local DNS', telegram.message_text(loaded['pending'][-1]))
+        with patch.object(telegram, 'send', return_value=('confirmed', 0)) as send:
+            telegram.deliver(loaded, self.path, TOKEN, 1002, monitor.save_state)
+            telegram.deliver(loaded, self.path, TOKEN, 1003, monitor.save_state)
+        self.assertEqual(send.call_count, 1)  # Only the legacy queued item.
+        self.assertEqual(loaded['pending'][0]['status'], 'uncertain')
+
+    def test_loaded_detail_injection_is_rejected(self):
+        for key, reason in [('http:PRIVATE-NAME', 'http_failed'),
+                            ('http:vaultwarden', TOKEN)]:
+            self.state['pending'][0]['details'] = [{'key': key, 'reason': reason, 'level': 'CRITICAL'}]
+            monitor.save_state(self.path, self.state)
+            with self.assertRaises(ValueError):
+                telegram.load_state(self.path, CONFIG)
+
+    def test_details_are_bounded_and_do_not_make_full_inventory_undeliverable(self):
+        keys = list(telegram.CHECK_LABELS)
+        messages = [f'{level} [{key}] private' for level, _, _ in telegram.SEVERITIES for key in keys]
+        telegram.enqueue(self.state, messages, {}, 1000)
+        item = self.state['pending'][-1]
+        text = telegram.message_text(item)
+        self.assertEqual(len(item['details']), telegram.MAX_DETAILS)
+        self.assertIn('Additional checks', text)
+        self.assertLessEqual(len(text.encode('utf-16-le')) // 2, 4096)
+
     def test_timestamp_uses_warsaw_daylight_saving_and_test_title_is_explicit(self):
         import datetime
         item = self.state['pending'][0]

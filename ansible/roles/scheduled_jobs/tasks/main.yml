@@ -68,6 +68,7 @@
   loop:
     - [docker, version]
     - [curl, --version]
+    - [dig, -v]
     - [systemd-analyze, --version]
     - [restic, version]
     - [/usr/bin/python3, -B, -c, 'import yaml']

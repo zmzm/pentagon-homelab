@@ -2,21 +2,49 @@
 
 `homelab-monitor.timer` runs `scripts/monitor.py` every five minutes. Configuration
 is versioned in `monitoring/config.json`. Detailed results remain in the local
-journal. Telegram summaries contain severity/category counts, not raw check details.
+journal. Telegram includes severity/category counts plus fixed, allowlisted names,
+reasons and next steps; it never forwards raw check messages.
 
 ## Coverage
 
 - Root disk: warning at 85%; critical at 95% or below 2 GiB free.
-- Ten core containers: missing, stopped, unhealthy or starting are reported;
-  running without a Docker healthcheck does not establish application health.
-- Vaultwarden `/alive` through local Caddy, with the local CA and hostname verified.
+- Ten core containers: missing, stopped and unhealthy are immediately reportable.
+  `container_start_grace_seconds: 180` allows a recent Docker `StartedAt` while
+  health is `starting`. During grace, `/status` and `--check` report a warning,
+  automatic alerts/reminders for that container wait, and an existing incident is
+  retained without sending a false recovery. At expiry, or with an invalid/future
+  start time, `starting` is critical. A healthy Docker result ends the incident;
+  running without a Docker healthcheck still does not establish application health.
+- Vaultwarden `/alive` and Backrest `/` through local Caddy, with the local CA and
+  hostname verified. Both require HTTP 200; redirects and TLS errors fail. These
+  prove endpoint availability, not login, decryption or a successful backup.
+- Pi-hole at `127.0.0.1:53`: `vault.home.arpa` must return at least one A record,
+  with every returned A address in `expected_addresses` (LAN or Tailscale host IP).
+  The addresses reflect the restored Pi-hole local hosts file; review them before
+  rollout or a host/network move. Either or both configured addresses are valid.
+- Unbound at `127.0.0.1:5335`: `example.com` must return a successful, nonempty A
+  answer. Public IPs are deliberately not pinned. A cached answer does not prove a
+  fresh recursive traversal or DNSSEC validation. This probe depends on public DNS.
 - Backrest latest completed real backup and 36-hour freshness; pending/dry runs do
   not hide failure or count as recovery evidence.
 - Weekly isolated backup/Vaultwarden recovery: failed, stale, future or stuck results.
 
-Hermes and SmallTV containers are outside this scope. Public routing, DNS correctness,
-backup integrity and host availability from outside are not proved by these checks.
+Hermes and SmallTV containers are outside this scope. Public routing, client-side DNS
+paths, TCP DNS, comprehensive DNS correctness, backup integrity beyond the isolated
+recovery test, and host availability from outside are not proved by these checks.
 [External monitoring](EXTERNAL_MONITORING.md) remains deferred.
+
+HTTP probes default to `expected_status: 200`; an optional `expected` string also
+requires an exact stripped body match, including an explicitly empty body. Curl
+has a five-second request limit and a seven-second subprocess limit. DNS uses
+`dig` from the existing `bind9-dnsutils` host prerequisite, ignores `.digrc`, pins
+the server/port, disables search expansion and uses one A query with a two-second
+query timeout and four-second subprocess limit. DNS uses UDP only; truncated
+responses fail instead of silently switching transports. Curl ignores `.curlrc`.
+DNS/HTTP exceptions are isolated
+per check and expose only a safe failure category. Lists are capped at four HTTP
+and four DNS targets; this bounds added probe work within the existing 90-second
+service budget. Slow dependencies or filesystem I/O still need live observation.
 
 ## Telegram notifications
 
@@ -32,6 +60,10 @@ separate version-1 alert state in `telegram.json`. Existing old `pending` entrie
 them during the [retirement host stage](../docs/matrix-retirement.md).
 
 State changes, recovery and six-hour reminders enqueue bounded HTML-escaped summaries.
+Up to eight checks per summary include operator-approved service names, fixed reason
+codes rendered as text and fixed next steps. Unknown check names remain category-only;
+arbitrary messages, URLs, paths and upstream bodies are never copied. More checks
+remain represented in category counts and are available in the local journal.
 Claims are saved before sends; ambiguous responses/interrupted claims become uncertain
 and are not replayed. Only explicit rate-limit rejection retries, at most three
 attempts. Up to 100 pending entries are retained; a full queue does not advance reminder
@@ -45,9 +77,9 @@ The monitoring bot's **Menu** button lists `/status`. Both `/status` and `!statu
 return fresh configured service, endpoint, disk and backup checks, plus host RAM
 usage from `/proc/meminfo` (used = total minus available). Healthy container
 running state still does not establish application health or backup recovery.
-The timestamp uses Europe/Warsaw. Unlike automatic category/count summaries,
-this explicitly requested report includes configured service names and check
-details. It never includes credentials, logs or raw provider errors. Reports are
+The timestamp uses Europe/Warsaw. This explicitly requested report includes all
+configured service names and bounded check details, beyond the automatic allowlist.
+It never includes credentials, logs or raw provider errors. Reports are
 HTML-escaped and bounded; exceptionally large inventories show an omission note.
 
 Only a fresh, original message from the configured numeric human user in that
@@ -114,3 +146,69 @@ those units and archives their state first. Keep common monitoring/Telegram stat
 retired service. See [backup operations](../OPERATIONS.md#backup-recovery-verification).
 No replacement-host, real-user decryption or external backup acceptance is implied.
 Dated [reports](../reports/) retain earlier deployment/acceptance observations.
+
+## Configuration compatibility and rollout
+
+The December 2026 probe/notification changes are prepared in the repository;
+deployment and live acceptance are separate work. The configured inventory now has
+17 checks. The five-minute timer, 90-second service timeout, disk thresholds,
+backup/recovery freshness limits and reminder interval are unchanged.
+
+Consumers are `monitor.py` (scheduled run and `--check`), `telegram_status.py`
+(`/status` calls the same collector), and the Ansible `scheduled_jobs` role.
+New optional configuration fields are `container_start_grace_seconds` (integer
+0–600, default 0), `http[].expected_status` (2xx integer, default 200), and `dns`
+(default empty). DNS entries require a unique short `id`, literal IP `server`,
+integer `port`, DNS `name`, and optionally 1–8 IPv4 `expected_addresses`.
+Older configuration remains readable; redirects previously accepted by curl are
+now failures unless the endpoint returns the expected successful status directly.
+
+`state.json` keeps existing checks, reminder timing and archived `pending` records.
+`telegram.json` remains version 1. New queue items optionally carry bounded
+`details` containing allowlisted keys/reason codes; existing queued summaries load
+without details. Category summary strings retain the old format, including DNS
+under Service endpoints. The prior reader ignores the optional details and can
+still read the new queue. Delivery claims, attempt counts, uncertainty and identity
+binding are unchanged. `telegram-status.json` and bot menu/cursor formats are unchanged.
+An old collector ignores new DNS settings and grace, so rollback reduces coverage.
+
+Offline validation on 2026-12-02: 56 monitoring/Telegram tests and 11 status-command
+tests passed, as did `scheduled-jobs.yml --syntax-check` and `git diff --check`.
+The repository config passed probe validation with 17 configured checks. An isolated
+old/new reader check against baseline `d0c739b` confirmed that a new DNS queue item
+loads in the prior reader, and an interrupted claim remains uncertain with the
+same ID/attempt count after rollback and re-upgrade. These checks used fixtures;
+no production DNS/HTTP probes, Telegram requests, installation or restarts ran.
+
+Before a later authorized rollout:
+
+1. Inspect actual unit `ExecStart` paths and installed revision. A timer may execute
+   directly from the checkout; merging there can activate code on its next run.
+   Develop in a separate worktree and coordinate publication of scripts/config.
+2. Verify dig, the restored Caddy CA, both HTTP endpoints, Pi-hole's configured IPs,
+   Unbound listener and normal monitor run duration without changing delivery state.
+3. Apply the reviewed scripts/config through the established host procedure.
+   The full scheduled-jobs playbook also manages recovery and the Telegram menu;
+   do not run it solely as an unreviewed monitor-only shortcut.
+4. Observe at least two timer runs and private `/status`; separately authorize an
+   isolated TEST Telegram problem/repeat/recovery sequence. Provider acceptance
+   does not establish that the human read it. Do not stop production applications
+   to manufacture an outage.
+5. If rollback is needed, restore the previous scripts and config together, retaining
+   all private state and claims. Never delete queue/cursor files to force delivery.
+
+## Follow-up sessions
+
+| Workstream | Preparation and decisions | Acceptance evidence |
+| --- | --- | --- |
+| Deploy and accept this stage | Review the isolated commit, actual unit paths, dig/CA prerequisites and local addresses. Agree the installation window and separately scoped Telegram TEST. | New revision is installed; configured checks run within the service budget; repeated checks do not duplicate alerts; TEST problem and recovery reach the private recipient; state survives unchanged. |
+| Independent monitoring and heartbeat | Choose a second device or external service, its notification account and a suitable reachable target. Specify heartbeat frequency, grace, maintenance windows and what constitutes a completed monitor run. Do not expose private dashboards just for probing. | An isolated missed-heartbeat scenario alerts without help from the homelab host. An external probe covers its intended route. Recovery is visible; a second notifier is considered if Telegram is a shared failure dependency. |
+| Disk and host resources | Read actual mounts, Docker/backup data locations, disk size/growth, inode use and available SMART data. Decide which filesystems must be mounted and which memory-pressure signals warrant intervention. | Missing mounts cannot silently fall back to checking the root filesystem; byte/inode exhaustion and applicable disk-health failures are modeled; thresholds fit observed capacity. No unapproved destructive storage tests. |
+| Additional application coverage | Decide whether Hermes/SmallTV and other currently container-only services are critical. Identify stable read-only readiness endpoints, expected bodies, auth boundaries, and a LAN/client-side DNS vantage point. Extend the Telegram name allowlist explicitly. | A process that runs but cannot serve its intended health endpoint is detected; checks do not invoke paid models, approve actions, write application data or leak credentials. |
+| Alert tuning after observation | Review real alerts and normal restart times; choose debounce for transient network failures, dependency grouping, reminder severity and maintenance behavior. Account for the five-minute cadence before requiring consecutive failures. | A documented detection-time target; independent failures remain visible; a Caddy or DNS outage does not create an unmanageable burst; recovery is never announced during startup grace. |
+| Metrics history and dashboards | Decide whether trend analysis justifies Prometheus/node_exporter/Grafana. Budget RAM/CPU/disk, retention, label cardinality, access control, and configuration backups. Keep metric endpoints private. | Useful host/service trends within resource and retention budgets; disk exhaustion is bounded; dashboards help diagnose actual incidents; existing alerts and independent heartbeat remain functional. |
+| Backup/recovery objectives | Agree acceptable data loss and recovery time, compare real schedules/durations with 36h/192h/35min limits, and choose off-host copy and replacement-host restore scope. | Fresh successful backups and isolated restore evidence meet those objectives; separately observed off-host/replacement-host recovery supports claims beyond the current local test. |
+
+Keep these workstreams separate from historical acceptance reports. Updating tracked
+documentation can make the generated homelab knowledge snapshot stale; a later
+authorized refresh should reconcile it, without editing generated snapshot files.

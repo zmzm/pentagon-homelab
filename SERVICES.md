@@ -44,8 +44,9 @@ coverage, not a live health report; dated deployment evidence is linked separate
 
 # Monitoring
 
-`homelab-monitor.timer` checks disk, ten configured core containers, Vaultwarden HTTPS,
-Backrest backup freshness and scheduled recovery evidence. A separate Telegram bot sends
+`homelab-monitor.timer` checks disk, ten configured core containers, Vaultwarden and
+Backrest HTTPS, local Pi-hole DNS, Unbound resolution, backup freshness and scheduled
+recovery evidence. A separate Telegram bot sends
 bounded alerts and answers private `/status` requests with fresh checks and RAM usage.
 Hermes and SmallTV containers are outside this coverage. See [monitoring](monitoring/README.md).
 

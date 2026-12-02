@@ -3,9 +3,11 @@
 import argparse
 import datetime
 import fcntl
+import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import time
@@ -31,8 +33,8 @@ def save_state(path, state):
         os.close(descriptor)
 
 
-def run(command):
-    return subprocess.run(command, capture_output=True, text=True, timeout=15)
+def run(command, timeout=15):
+    return subprocess.run(command, capture_output=True, text=True, timeout=timeout)
 
 
 def disk_status(config, usage):
@@ -93,14 +95,123 @@ def recovery_status(config, now):
     return {'level': level, 'message': f'Last successful recovery verification is {age:.1f} hours old'}
 
 
+def container_status(name, state, now, grace_seconds=0):
+    health = state.get('Health', {}).get('Status')
+    if state.get('Status') != 'running':
+        level, reason = 'critical', 'container_stopped'
+        message = state.get('Status', 'missing or Docker unavailable')
+    elif health == 'starting':
+        try:
+            started = datetime.datetime.fromisoformat(state['StartedAt'].replace('Z', '+00:00'))
+            age = now - started.timestamp() if started.tzinfo else -1
+        except (KeyError, ValueError, TypeError, AttributeError):
+            age = -1
+        if 0 <= age < grace_seconds:
+            return {'level': 'warning', 'reason': 'container_starting', 'startup_grace': True,
+                    'message': f'Container {name}: health starting (startup grace, {age:.0f}/{grace_seconds}s)'}
+        else:
+            level, reason, message = 'critical', 'container_starting', 'health starting beyond grace or invalid start time'
+    elif health == 'unhealthy':
+        level, reason, message = 'critical', 'container_unhealthy', 'health unhealthy'
+    else:
+        level, reason = 'ok', 'container_running'
+        message = 'running' + (f', {health}' if health else ', no application healthcheck')
+    return {'level': level, 'reason': reason, 'message': f'Container {name}: {message}'}
+
+
+def validate_probe_config(config):
+    grace = config.get('container_start_grace_seconds', 0)
+    if type(grace) is not int or not 0 <= grace <= 600:
+        raise ValueError('Invalid container startup grace')
+    targets = config.get('dns', [])
+    if not isinstance(targets, list) or len(targets) > 4:
+        raise ValueError('Invalid DNS probe list')
+    ids = set()
+    for target in targets:
+        if not isinstance(target, dict):
+            raise ValueError('Invalid DNS probe')
+        identifier = target.get('id')
+        if not isinstance(identifier, str) or not re.fullmatch(r'[a-z][a-z0-9_-]{0,39}', identifier) or identifier in ids:
+            raise ValueError('Invalid or duplicate DNS probe ID')
+        ids.add(identifier)
+        if not isinstance(target.get('server'), str):
+            raise ValueError('Invalid DNS server')
+        ipaddress.ip_address(target['server'])
+        if type(target.get('port')) is not int or not 1 <= target['port'] <= 65535:
+            raise ValueError('Invalid DNS port')
+        name = target.get('name')
+        if (not isinstance(name, str) or len(name) > 253
+                or not all(re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?', label)
+                           for label in name.rstrip('.').split('.'))):
+            raise ValueError('Invalid DNS name')
+        addresses = target.get('expected_addresses')
+        if addresses is not None:
+            if not isinstance(addresses, list) or not 1 <= len(addresses) <= 8:
+                raise ValueError('Invalid expected DNS addresses')
+            for address in addresses:
+                if not isinstance(address, str):
+                    raise ValueError('Invalid expected DNS address')
+                ipaddress.IPv4Address(address)
+    http_targets = config.get('http', [])
+    if not isinstance(http_targets, list) or len(http_targets) > 4:
+        raise ValueError('Invalid HTTP probe list')
+    for target in http_targets:
+        if not isinstance(target, dict):
+            raise ValueError('Invalid HTTP probe')
+        code = target.get('expected_status', 200)
+        if type(code) is not int or not 200 <= code <= 299:
+            raise ValueError('HTTP probes require an expected successful status')
+
+
+def http_status(target):
+    command = ['curl', '--disable', '--silent', '--show-error', '--fail', '--max-time', '5',
+               '--write-out', '\n%{http_code}']
+    if 'expected' not in target:
+        command += ['--output', os.devnull]
+    if target.get('resolve'):
+        command += ['--resolve', target['resolve']]
+    if target.get('ca_file'):
+        command += ['--cacert', str(ROOT / target['ca_file'])]
+    process = run(command + [target['url']], timeout=7)
+    body, _, code = process.stdout.rpartition('\n')
+    failed = (process.returncode or code != str(target.get('expected_status', 200))
+              or ('expected' in target and body.strip() != target['expected']))
+    return {'level': 'critical' if failed else 'ok', 'reason': 'http_failed' if failed else 'http_ok',
+            'message': f"{target['id']} health endpoint " + ('failed' if failed else 'responded')}
+
+
+def dns_status(target):
+    # Explicit server, no user digrc/search suffixes, one bounded read-only A query.
+    process = run(['dig', '-r', '@' + target['server'], '-p', str(target['port']),
+                   target['name'].rstrip('.') + '.', 'A', '+time=2', '+tries=1',
+                   '+noall', '+comments', '+answer', '+nosearch', '+notcp', '+ignore'], timeout=4)
+    if (process.returncode or not re.search(r'\bstatus: NOERROR\b', process.stdout)
+            or re.search(r';; flags:[^;]*\btc\b', process.stdout)):
+        return {'level': 'critical', 'reason': 'dns_failed', 'message': f"{target['id']} DNS query failed"}
+    answers = set()
+    for line in process.stdout.splitlines():
+        fields = line.split()
+        if len(fields) == 5 and fields[2:4] == ['IN', 'A']:
+            try:
+                answers.add(str(ipaddress.IPv4Address(fields[4])))
+            except ipaddress.AddressValueError:
+                pass
+    expected = target.get('expected_addresses')
+    healthy = bool(answers) and (expected is None or answers.issubset(set(expected)))
+    return {'level': 'ok' if healthy else 'critical', 'reason': 'dns_ok' if healthy else 'dns_answer',
+            'message': f"{target['id']} DNS " + ('answer verified' if healthy else 'answer missing or unexpected')}
+
+
 def collect(config, now):
+    validate_probe_config(config)
     results = {}
     def check(key, function):
         try:
             results[key] = function()
         except Exception as error:
             # Exception strings and response bodies can contain credentials or URLs.
-            results[key] = {'level': 'critical', 'message': f'Check could not complete ({type(error).__name__})'}
+            results[key] = {'level': 'critical', 'reason': 'check_failed',
+                            'message': f'Check could not complete ({type(error).__name__})'}
     check('disk', lambda: disk_status(config['disk'], shutil.disk_usage(config['disk']['path'])))
     containers = {}
     try:
@@ -116,26 +227,11 @@ def collect(config, now):
     for name in config['containers']:
         item = containers.get(name)
         state = item.get('state', {}) if item else {}
-        health = state.get('Health', {}).get('Status')
-        if state.get('Status') != 'running':
-            level, message = 'critical', f"Container {name}: {state.get('Status', 'missing or Docker unavailable')}"
-        elif health in ('unhealthy', 'starting'):
-            level, message = 'critical', f'Container {name}: health {health}'
-        else:
-            level, message = 'ok', f'Container {name}: running' + (f', {health}' if health else '')
-        results['container:' + name] = {'level': level, 'message': message}
+        results['container:' + name] = container_status(name, state, now, config.get('container_start_grace_seconds', 0))
     for target in config['http']:
-        def http_check(target=target):
-            command = ['curl', '--silent', '--show-error', '--fail', '--max-time', '5']
-            if target.get('resolve'):
-                command += ['--resolve', target['resolve']]
-            if target.get('ca_file'):
-                command += ['--cacert', str(ROOT / target['ca_file'])]
-            process = run(command + [target['url']])
-            if process.returncode or (target.get('expected') and process.stdout.strip() != target['expected']):
-                return {'level': 'critical', 'message': f"{target['id']} health endpoint failed"}
-            return {'level': 'ok', 'message': f"{target['id']} health endpoint responded"}
-        check('http:' + target['id'], http_check)
+        check('http:' + target['id'], lambda target=target: http_status(target))
+    for target in config.get('dns', []):
+        check('dns:' + target['id'], lambda target=target: dns_status(target))
     def backrest_check():
         backup = config['backrest']
         ip = containers[backup['container']]['networks'][backup['network']]['IPAddress']
@@ -157,6 +253,11 @@ def transitions(previous, results, now, reminder_seconds):
     state = {}
     for key, result in results.items():
         old = previous.get(key, {})
+        if result.get('startup_grace') is True:
+            # Readiness is still unknown. Neither declare recovery nor erase a
+            # previous incident/reminder clock while the container is starting.
+            state[key] = old or {'level': 'ok', 'last_notified': 0}
+            continue
         changed = old.get('level', 'ok') != result['level']
         reminder = result['level'] != 'ok' and now - old.get('last_notified', 0) >= reminder_seconds
         notified = old.get('last_notified', 0)

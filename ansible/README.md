@@ -288,7 +288,8 @@ Telegram-status and weekly recovery services/timers. It validates the complete s
 unit set before installation. Source paths are replaced with `homelab_repo_path`.
 Canonical scripts remain in `scripts/`; units/config remain in `monitoring/`.
 
-Prerequisites: systemd, Docker, curl, Restic, Python/PyYAML; restored Caddy CA,
+Prerequisites: systemd, Docker, curl, dig (`bind9-dnsutils` in host prerequisites),
+Restic, Python/PyYAML; restored Caddy CA,
 Backrest configuration, local Restic repository/lock directory, Vaultwarden container
 and private Telegram monitoring credentials. No retired database is required. The role
 builds `homelab-recovery-client:v1` from `scripts/recovery-client` if absent; network
