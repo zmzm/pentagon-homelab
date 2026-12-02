@@ -107,6 +107,15 @@ snapshot into private temporary storage and verify required files plus Vaultward
 SQLite integrity with `sudo python3 -B scripts/verify-backup.py`. This never restores
 into production. The USB copy remains incomplete and unverified.
 
+Cloudflared now uses remotely managed token configuration. Recovery requires the
+saved `apps/cloudflared/docker-compose.yml` and private `apps/cloudflared/.env`
+with a nonempty literal `TUNNEL_TOKEN`; local `data/cloudflared/config.yml` and
+named-tunnel JSON are not required in this mode. The verifier selects the mode
+from the restored Compose file and retains the old file checks for locally
+managed snapshots; host Python/PyYAML is required to read Compose. This offline
+check verifies the saved token prerequisite,
+not Cloudflare token acceptance or recovery of remote ingress/account settings.
+
 ## Expanded application recovery checks
 
 `sudo python3 -B scripts/verify-backup.py --vaultwarden-app` starts a disposable

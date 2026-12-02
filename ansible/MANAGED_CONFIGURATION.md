@@ -1,5 +1,10 @@
 # Managed tunnel configuration
 
+The current Cloudflared deployment uses a token and remotely managed ingress.
+The local configuration workflow described below remains legacy-only;
+`cloudflared-config.yml` is not compatible with the current token-mode Compose
+and must not be applied to it. See [current deployment status](README.md#cloudflare-tunnel-deployment).
+
 `cloudflared-config.yml` adopts settings from `roles/service_configuration/defaults/main.yml`. They validate candidates using the exact installed application image, no network, read-only service data and a private temporary candidate. Candidate files are removed afterwards. The playbook then runs the existing service deployment and health checks.
 
 Semantically unchanged configurations keep their original bytes and do not restart services. Changed validated settings are written atomically with private permissions; a running service is restarted and checked for readiness. If activation fails, existing prior configuration is restored and restarted when available. The rollback branch is implemented but a forced production failure was not exercised. The selected container must actually bind the configuration directory, preventing an unrelated service from being restarted.

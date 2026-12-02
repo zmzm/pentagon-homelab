@@ -1,5 +1,9 @@
 # Recovery schedule rollout — 2026-12-02
 
+Update: [token-mode investigation and verifier correction](2026-12-02-cloudflared-recovery-mode.md)
+showed that the missing legacy Cloudflared files were expected. The token is in
+the snapshot; the initial interpretation as missing backup coverage was incorrect.
+
 Follow-up to [preparation](2026-12-02-recovery-schedule-preparation.md).
 The owner provided a successful host check-mode result (`ok=33 changed=6
 failed=0 skipped=8`), then explicitly authorized installation and an initial
@@ -44,14 +48,14 @@ confirmed that a repository password exists, without emitting its value.
 
 The first required-file check therefore fails at Cloudflared configuration;
 its later credential-file check would also lack an input. This is a recovery
-coverage gap in the tested snapshot, not evidence that the SQLite/application
+requirement mismatch in the tested snapshot, not evidence that the SQLite/application
 checks passed. No second restore or production restore was performed.
 
-Whether the missing tunnel files are absent on the host, excluded by the current
-backup plan, or stored at another source path remains unverified. A final
+At this stage, whether the missing tunnel files were absent on the host, excluded by the current
+backup plan, or stored at another source path remained unverified. A final
 read-only source/exclusion query was interrupted before completion to bound the
-investigation. Resolve that distinction before changing backup configuration or
-requesting a fresh snapshot and another isolated verification.
+investigation. The linked token-mode follow-up resolves that distinction without
+changing backup configuration or creating a fresh snapshot.
 
 Installation is established; successful isolated recovery is not yet established.
 Raw recovery logs remain private. Generated knowledge snapshots have not been

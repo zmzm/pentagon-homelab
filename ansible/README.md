@@ -259,6 +259,14 @@ Backrest/Unbound/adapter validation on 2026-10-19: all three playbooks passed sy
 
 ## Cloudflare Tunnel deployment
 
+Current tracked Compose and the observed deployment use `TUNNEL_TOKEN` from
+private `apps/cloudflared/.env`, with remotely managed ingress and no local config
+mount. The `cloudflared.yml` and `cloudflared-config.yml` roles below still expect
+the former locally managed config/JSON credentials; they are not compatible with
+this token deployment. Do not apply them until they are aligned with token mode.
+The following procedure describes the legacy mode only. See
+[the token recovery correction](../reports/2026-12-02-cloudflared-recovery-mode.md).
+
 ```bash
 cd ~/Projects/pentagon-homelab/ansible
 ansible-playbook cloudflared.yml --syntax-check
