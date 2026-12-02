@@ -149,9 +149,10 @@ Dated [reports](../reports/) retain earlier deployment/acceptance observations.
 
 ## Configuration compatibility and rollout
 
-The December 2026 probe/notification changes are prepared in the repository;
-deployment and live acceptance are separate work. The configured inventory now has
-17 checks. The five-minute timer, 90-second service timeout, disk thresholds,
+The December 2026 probe/notification changes were installed on 2026-12-02.
+See the [live acceptance report](../reports/2026-12-02-monitoring-live-acceptance.md)
+for observed checks and the two pre-existing Homepage/recovery issues. The configured
+inventory has 17 checks. The five-minute timer, 90-second service timeout, disk thresholds,
 backup/recovery freshness limits and reminder interval are unchanged.
 
 Consumers are `monitor.py` (scheduled run and `--check`), `telegram_status.py`
@@ -201,7 +202,9 @@ Before a later authorized rollout:
 
 | Workstream | Preparation and decisions | Acceptance evidence |
 | --- | --- | --- |
-| Deploy and accept this stage | Review the isolated commit, actual unit paths, dig/CA prerequisites and local addresses. Agree the installation window and separately scoped Telegram TEST. | New revision is installed; configured checks run within the service budget; repeated checks do not duplicate alerts; TEST problem and recovery reach the private recipient; state survives unchanged. |
+| Deployment evidence for this stage | Installed on 2026-12-02; see the linked live acceptance report. Keep future rollout reviews explicit about actual unit paths, prerequisites, local addresses and Telegram effects. | 17 checks execute, with 15 OK and two existing issues retained. TEST receipt and `/status` were confirmed by the user; two natural timer runs completed with code 0. Monitoring success does not imply the absent services/evidence have recovered. |
+| Missing recovery schedule — priority | The deployed recovery service/timer are not installed and no result file exists. Inspect restore prerequisites and the intended installation procedure; authorize installation and any initial restore verification separately, including resource/time budget. | Correct units are installed/enabled, the next weekly run is scheduled, and a real isolated verification produces a valid success result. Do not fabricate status or disable the monitoring check. |
+| Homepage service/scope — priority | The configured `homepage` container does not exist. Decide whether the dashboard is still required. If required, inspect restored config/network and use its dedicated deployment procedure; if retired, explicitly document the scope change before adjusting monitoring. | The intended dashboard works, or an intentional retirement is documented consistently. No silent removal of a failing check to make monitoring green. |
 | Independent monitoring and heartbeat | Choose a second device or external service, its notification account and a suitable reachable target. Specify heartbeat frequency, grace, maintenance windows and what constitutes a completed monitor run. Do not expose private dashboards just for probing. | An isolated missed-heartbeat scenario alerts without help from the homelab host. An external probe covers its intended route. Recovery is visible; a second notifier is considered if Telegram is a shared failure dependency. |
 | Disk and host resources | Read actual mounts, Docker/backup data locations, disk size/growth, inode use and available SMART data. Decide which filesystems must be mounted and which memory-pressure signals warrant intervention. | Missing mounts cannot silently fall back to checking the root filesystem; byte/inode exhaustion and applicable disk-health failures are modeled; thresholds fit observed capacity. No unapproved destructive storage tests. |
 | Additional application coverage | Decide whether Hermes/SmallTV and other currently container-only services are critical. Identify stable read-only readiness endpoints, expected bodies, auth boundaries, and a LAN/client-side DNS vantage point. Extend the Telegram name allowlist explicitly. | A process that runs but cannot serve its intended health endpoint is detected; checks do not invoke paid models, approve actions, write application data or leak credentials. |
