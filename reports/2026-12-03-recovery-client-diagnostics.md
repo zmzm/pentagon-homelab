@@ -154,3 +154,33 @@ or followed by login. These mocked HTTP tests do not establish live application
 recovery. One new isolated wrapper run is still required for acceptance, followed
 by verification of its actual exit code and fresh success status. Do not mark the
 monitoring check successful manually. No new restore was run by the agent.
+
+## Vaultwarden 1.37.5 cipher ownership field
+
+After the registration correction, the owner reported `stage=create kind=http
+http_status=422`; the restore/file/SQLite checks passed and the temporary server
+was removed. Since the client reached `create`, registration, login and the
+synthetic-account profile check completed. The owner then supplied the installed
+versions: Vaultwarden 1.37.5 and Web-Vault 2026.10.1.
+
+The [1.37.5 cipher API source](https://github.com/dani-garcia/vaultwarden/blob/1.37.5/src/api/core/ciphers.rs#L239-L297)
+defines `encryptedFor` as a required user ID; its POST handler also requires it to
+match the authenticated user. The client omitted this field. The current upstream
+main branch makes it optional, so reviewing main alone did not reveal the mismatch.
+The tagged source establishes a concrete request-contract defect consistent with
+the observed 422; successful correction still requires live acceptance.
+
+The client now retains the synthetic account's profile, validates its ID as a
+UUID and supplies it as `encryptedFor`. It does not derive ownership from a real
+user or a restored account. No status schema, retained records, monitor/Telegram
+consumers, image or deployment configuration changes are required. The installed
+wrapper receives the script update through its existing checkout path.
+
+Validation passed: 15 client/preflight tests, six recovery publication/bundle
+tests, six Cloudflared prerequisite tests, and `git diff --check`. The HTTP fixture
+now enforces 1.37.5's ownership field during the encrypted-item round trip; new
+cases verify that an invalid profile UUID stops before the write and that a
+cipher HTTP 422 neither retries nor reports success. These checks use mocked
+HTTP and real synthetic cryptography, with no Docker or restore. Live recovery
+remains unaccepted; retain the real failed status until a new isolated run passes
+and its private status records a fresh `last_success_at`.
