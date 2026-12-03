@@ -17,7 +17,8 @@ def run(command, **kwargs):
     return subprocess.run(command, check=True, timeout=180, capture_output=True, **kwargs)
 
 
-CLIENT_STAGES = {'dependencies', 'isolation', 'initialization', 'alive', 'ui', 'register',
+CLIENT_STAGES = {'dependencies', 'isolation', 'initialization', 'alive', 'ui',
+                 'account_keys', 'register_token', 'register',
                  'login', 'profile', 'create', 'read', 'decrypt', 'sync'}
 
 

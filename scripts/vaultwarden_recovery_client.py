@@ -18,8 +18,9 @@ def main(preflight=False):
     print('RECOVERY_CLIENT_STARTED', flush=True)
     stage = 'dependencies'
     try:
-        from cryptography.hazmat.primitives import padding
+        from cryptography.hazmat.primitives import padding, serialization
         from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+        from cryptography.hazmat.primitives.asymmetric import rsa
         stage = 'isolation'
         if os.environ.get('HOMELAB_RECOVERY_TEST') != '1' or {name for _, name in socket.if_nameindex()} != {'lo'}:
             raise RuntimeError('Synthetic writes require an explicitly isolated recovery network')
@@ -53,7 +54,8 @@ def main(preflight=False):
             return unpad.update(padded) + unpad.finalize()
 
         def request(method, path, payload=None, token=None, form=None):
-            headers = {'User-Agent': 'homelab-isolated-recovery', 'device-type': '9'}
+            headers = {'User-Agent': 'homelab-isolated-recovery', 'device-type': '9',
+                       'Accept': 'application/json'}
             data = None
             if payload is not None:
                 data = json.dumps(payload).encode(); headers['Content-Type'] = 'application/json'
@@ -69,9 +71,26 @@ def main(preflight=False):
         assert request('GET', '/alive')
         stage = 'ui'
         assert b'<html' in request('GET', '/').lower()
+        stage = 'account_keys'
+        account_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        public_key = encode(account_key.public_key().public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo))
+        private_key = encrypt(account_key.private_bytes(
+            serialization.Encoding.DER, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+        stage = 'register_token'
+        verification = request('POST', '/identity/accounts/register/send-verification-email', {'email': email})
+        # Vaultwarden supports JSON and plain-text token responses. The isolated
+        # restored server disables email verification, so no mailbox is involved.
+        if isinstance(verification, bytes):
+            verification = verification.decode('ascii')
+        if (not isinstance(verification, str) or not verification or len(verification) > 16384
+                or any(char.isspace() for char in verification)):
+            raise RuntimeError('Registration token unavailable')
         stage = 'register'
-        request('POST', '/identity/accounts/register', {'email': email, 'masterPasswordHash': auth_hash,
-                'key': encrypt(vault_key, stretched), 'kdf': 0, 'kdfIterations': 600000})
+        request('POST', '/identity/accounts/register/finish', {'email': email, 'masterPasswordHash': auth_hash,
+                'emailVerificationToken': verification,
+                'key': encrypt(vault_key, stretched), 'kdf': 0, 'kdfIterations': 600000,
+                'keys': {'publicKey': public_key, 'encryptedPrivateKey': private_key}})
         stage = 'login'
         login = request('POST', '/identity/connect/token', form={
             'grant_type': 'password', 'client_id': 'web', 'scope': 'api offline_access',

@@ -1,4 +1,5 @@
 """Safe application-test diagnostics; no Docker, real accounts or network."""
+import base64
 import contextlib
 import io
 import json
@@ -44,9 +45,10 @@ class ClientDiagnostics(unittest.TestCase):
                                        'sensitive reason', {}, io.BytesIO(b'sensitive body'))
         result, output, request = self.run_client([(1, 'lo')], [
             response(b'"alive"', 'application/json'),
-            response(b'<html>fixture</html>', 'text/html'), error])
+            response(b'<html>fixture</html>', 'text/html'),
+            response(b'"fixture-token"', 'application/json'), error])
         self.assertEqual(result, 1)
-        self.assertEqual(request.call_count, 3)
+        self.assertEqual(request.call_count, 4)
         self.assertEqual(json.loads(output), {'stage': 'register', 'kind': 'http', 'http_status': 400})
         self.assertNotIn('sensitive', output)
         self.assertEqual(client_failure_diagnostic(output.encode()),
@@ -139,6 +141,102 @@ builtins.__import__ = guarded_import
                 contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaises(RuntimeError):
                 verifier.preflight_client()
+
+
+    def registration_flow(self, token_body=b'"fixture-verification-token"', token_type='application/json',
+                          finish_status=None):
+        """Model the documented token/finish API; exercise real client encryption."""
+        paths, state = [], {}
+
+        def response(body, content_type='application/json'):
+            value = io.BytesIO(body)
+            value.headers = {'Content-Type': content_type}
+            return value
+
+        def serve(request, timeout):
+            self.assertEqual(request.host, '127.0.0.1:80')
+            path = client.urllib.parse.urlparse(request.full_url).path
+            paths.append(path)
+            self.assertEqual(request.get_header('Accept'), 'application/json')
+            if path == '/alive':
+                return response(b'"alive"')
+            if path == '/':
+                return response(b'<html>fixture</html>', 'text/html')
+            if path == '/identity/accounts/register/send-verification-email':
+                state['email'] = json.loads(request.data)['email']
+                return response(token_body, token_type)
+            if path == '/identity/accounts/register/finish':
+                payload = json.loads(request.data)
+                self.assertEqual(payload['email'], state['email'])
+                self.assertEqual(payload['emailVerificationToken'], 'fixture-verification-token')
+                self.assertEqual(payload['kdfIterations'], 600000)
+                self.assertTrue(payload['keys']['encryptedPrivateKey'].startswith('2.'))
+                from cryptography.hazmat.primitives.serialization import load_der_public_key
+                key = load_der_public_key(base64.b64decode(payload['keys']['publicKey']))
+                self.assertEqual(key.key_size, 2048)
+                state['hash'] = payload['masterPasswordHash']
+                if finish_status:
+                    raise urllib.error.HTTPError(request.full_url, finish_status,
+                                                 'sensitive reason', {}, None)
+                return response(b'{"object":"registerFinish"}')
+            if path == '/identity/connect/token':
+                form = client.urllib.parse.parse_qs(request.data.decode())
+                self.assertEqual(form['password'], [state['hash']])
+                self.assertEqual(form['username'], [state['email']])
+                return response(b'{"access_token":"fixture-access-token"}')
+            self.assertEqual(request.get_header('Authorization'), 'Bearer fixture-access-token')
+            if path == '/api/accounts/profile':
+                return response(json.dumps({'email': state['email']}).encode())
+            if path == '/api/ciphers':
+                state['cipher'] = dict(json.loads(request.data), id='fixture-cipher')
+                return response(json.dumps(state['cipher']).encode())
+            if path == '/api/ciphers/fixture-cipher':
+                return response(json.dumps(state['cipher']).encode())
+            if path == '/api/sync':
+                return response(json.dumps({'ciphers': [state['cipher']]}).encode())
+            self.fail('Unexpected endpoint: ' + path)
+
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch.dict(os.environ, {'HOMELAB_RECOVERY_TEST': '1'}), \
+                patch.object(client.socket, 'if_nameindex', return_value=[(1, 'lo')]), \
+                patch.object(client.urllib.request, 'urlopen', side_effect=serve), \
+                contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            result = client.main()
+        return result, paths, stdout.getvalue(), stderr.getvalue()
+
+    def test_modern_registration_login_and_encrypted_item_round_trip(self):
+        for body, content_type in [(b'"fixture-verification-token"', 'application/json'),
+                                   (b'fixture-verification-token', 'text/plain')]:
+            with self.subTest(content_type=content_type):
+                result, paths, stdout, stderr = self.registration_flow(body, content_type)
+                self.assertEqual(result, 0)
+                self.assertEqual(stderr, '')
+                self.assertIn(verifier.CLIENT_PASS, stdout)
+                self.assertEqual(paths.count('/identity/accounts/register/finish'), 1)
+                self.assertNotIn('/identity/accounts/register', paths)
+                self.assertEqual(paths[-1], '/api/sync')
+                self.assertNotIn('fixture-verification-token', stdout)
+                self.assertNotIn('fixture-access-token', stdout)
+
+    def test_invalid_registration_token_stops_before_account_creation(self):
+        for body, content_type in [(b'', 'text/plain'), (b'null', 'application/json'),
+                                   (b'{}', 'application/json'), (b'"two words"', 'application/json'),
+                                   (b'x' * 16385, 'text/plain')]:
+            with self.subTest(body=body[:20]):
+                result, paths, stdout, stderr = self.registration_flow(body, content_type)
+                self.assertEqual(result, 1)
+                self.assertEqual(paths[-1], '/identity/accounts/register/send-verification-email')
+                self.assertEqual(json.loads(stderr), {'stage': 'register_token', 'kind': 'unexpected'})
+                self.assertNotIn('PASS:', stdout)
+
+    def test_failed_registration_is_never_replayed_or_followed_by_login(self):
+        result, paths, stdout, stderr = self.registration_flow(finish_status=500)
+        self.assertEqual(result, 1)
+        self.assertEqual(paths[-1], '/identity/accounts/register/finish')
+        self.assertEqual(paths.count('/identity/accounts/register/finish'), 1)
+        self.assertEqual(json.loads(stderr), {'stage': 'register', 'kind': 'http', 'http_status': 500})
+        self.assertNotIn('sensitive', stderr)
+        self.assertNotIn('PASS:', stdout)
 
 
 if __name__ == '__main__':
