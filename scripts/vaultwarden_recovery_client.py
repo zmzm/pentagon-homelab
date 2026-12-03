@@ -98,10 +98,13 @@ def main(preflight=False):
             'deviceName': 'isolated-recovery-test', 'deviceType': '9'})
         token = login['access_token']
         stage = 'profile'
-        assert request('GET', '/api/accounts/profile', token=token)['email'] == email
+        profile = request('GET', '/api/accounts/profile', token=token)
+        assert profile['email'] == email
+        user_id = str(uuid.UUID(profile['id']))
         plaintext = b'Synthetic recovery secret ' + secrets.token_bytes(32)
         stage = 'create'
         cipher = request('POST', '/api/ciphers', {'type': 1, 'name': encrypt(b'Recovery fixture'),
+                         'encryptedFor': user_id,
                          'login': {'username': encrypt(b'test'), 'password': encrypt(plaintext), 'uris': []},
                          'favorite': False, 'reprompt': 0}, token=token)
         stage = 'read'

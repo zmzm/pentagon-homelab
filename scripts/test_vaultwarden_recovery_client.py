@@ -144,7 +144,8 @@ builtins.__import__ = guarded_import
 
 
     def registration_flow(self, token_body=b'"fixture-verification-token"', token_type='application/json',
-                          finish_status=None):
+                          finish_status=None, cipher_status=None,
+                          profile_id='11111111-2222-4333-8444-555555555555'):
         """Model the documented token/finish API; exercise real client encryption."""
         paths, state = [], {}
 
@@ -186,9 +187,16 @@ builtins.__import__ = guarded_import
                 return response(b'{"access_token":"fixture-access-token"}')
             self.assertEqual(request.get_header('Authorization'), 'Bearer fixture-access-token')
             if path == '/api/accounts/profile':
-                return response(json.dumps({'email': state['email']}).encode())
+                return response(json.dumps({'email': state['email'], 'id': profile_id}).encode())
             if path == '/api/ciphers':
-                state['cipher'] = dict(json.loads(request.data), id='fixture-cipher')
+                # Vaultwarden 1.37.5 CipherData requires encryptedFor and the
+                # POST handler checks it equals the authenticated user's UUID.
+                payload = json.loads(request.data)
+                self.assertEqual(payload['encryptedFor'], profile_id)
+                if cipher_status:
+                    raise urllib.error.HTTPError(request.full_url, cipher_status,
+                                                 'sensitive reason', {}, None)
+                state['cipher'] = dict(payload, id='fixture-cipher')
                 return response(json.dumps(state['cipher']).encode())
             if path == '/api/ciphers/fixture-cipher':
                 return response(json.dumps(state['cipher']).encode())
@@ -237,6 +245,25 @@ builtins.__import__ = guarded_import
         self.assertEqual(json.loads(stderr), {'stage': 'register', 'kind': 'http', 'http_status': 500})
         self.assertNotIn('sensitive', stderr)
         self.assertNotIn('PASS:', stdout)
+
+
+    def test_cipher_validation_failure_is_not_replayed_or_reported_as_success(self):
+        result, paths, stdout, stderr = self.registration_flow(cipher_status=422)
+        self.assertEqual(result, 1)
+        self.assertEqual(paths[-1], '/api/ciphers')
+        self.assertEqual(paths.count('/api/ciphers'), 1)
+        self.assertEqual(json.loads(stderr), {'stage': 'create', 'kind': 'http', 'http_status': 422})
+        self.assertNotIn('PASS:', stdout)
+        self.assertNotIn('sensitive', stderr)
+
+    def test_invalid_profile_uuid_stops_before_cipher_write(self):
+        for value in (None, '', 'not-a-uuid'):
+            with self.subTest(value=value):
+                result, paths, stdout, stderr = self.registration_flow(profile_id=value)
+                self.assertEqual(result, 1)
+                self.assertEqual(paths[-1], '/api/accounts/profile')
+                self.assertEqual(json.loads(stderr), {'stage': 'profile', 'kind': 'unexpected'})
+                self.assertNotIn('PASS:', stdout)
 
 
 if __name__ == '__main__':
