@@ -69,3 +69,44 @@ Do not share the full log or restored files. Diagnose the reported stage before
 rerunning; do not loop restore attempts. Acceptance still requires a genuine
 isolated application run with exit 0 and valid fresh success status. No generated
 knowledge snapshot was refreshed.
+
+## Follow-up after the owner's host run
+
+The owner ran the installed service and provided its filtered application output:
+file/SQLite verification passed, then the client reported `diagnostic unavailable`,
+and the temporary Vaultwarden container was removed. Read-only systemd inspection
+confirmed the December 3 invocation ran 15:14:46–15:14:52 CET and exited 1. This
+still does not identify an application HTTP failure: the error could precede
+`main()` or originate from the Docker command, or a valid diagnostic could have
+been surrounded by warning output.
+
+The follow-up moves third-party imports inside the safe diagnostic boundary and
+adds a fixed startup marker. The parent now reports the container command's exit
+code and whether that marker arrived; it validates diagnostic records from a
+bounded stderr tail while discarding warning/traceback text. Successful client
+runs must contain the expected fixed completion marker. Status publication and
+monitoring semantics remain unchanged.
+
+A standalone preflight runs the same piped client in a disposable network-disabled
+container with the existing 256 MiB/1 CPU limits. It checks dependency imports and
+the loopback-only network, then exits before HTTP, key generation or account
+creation. It mounts no host data, restores no snapshot, changes no recovery status,
+contacts no production service and fetches no image. It also does not test the
+shared network namespace of the full application test or application recovery.
+
+```bash
+sudo python3 -B /home/pentagon-admin/Projects/pentagon-homelab/scripts/verify_vaultwarden_app.py --client-preflight
+```
+
+Run this preflight before another restore attempt and share its fixed PASS/FAIL
+output. If it passes, the cause of the earlier failure is still unverified; use
+the improved full-test diagnostics for a subsequent explicitly chosen isolated
+application run, rather than automatically looping restores.
+
+Follow-up offline validation passed: ten client/preflight tests, six recovery
+publication/bundle tests, six Cloudflared prerequisite tests, and `git diff --check`.
+The added tests execute the actual stdin script with an injected import failure,
+exercise warning-prefixed records and Docker launch errors, verify preflight
+avoids HTTP/account work and host mounts, and reject a zero exit without completion.
+The agent's host Docker metadata inspection was denied by OS socket permissions;
+no live preflight or new restore ran from this session.
