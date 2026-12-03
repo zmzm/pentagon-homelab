@@ -1,5 +1,7 @@
 # Vaultwarden recovery client diagnostics — 2026-12-03
 
+Update: the owner’s subsequent isolated run passed; see [successful live acceptance](#successful-live-acceptance). Earlier open/failure statements below describe the investigation stages.
+
 Follow-up to the [remaining application-test failure](2026-12-02-cloudflared-recovery-mode.md#validation-and-remaining-acceptance).
 
 ## Implementation and compatibility
@@ -184,3 +186,37 @@ cipher HTTP 422 neither retries nor reports success. These checks use mocked
 HTTP and real synthetic cryptography, with no Docker or restore. Live recovery
 remains unaccepted; retain the real failed status until a new isolated run passes
 and its private status records a fresh `last_success_at`.
+
+
+## Successful live acceptance
+
+The owner ran `sudo systemctl start homelab-recovery.service`; it returned without
+an error message. The supplied filtered private log showed all three success
+markers: restored files and SQLite integrity; recovered UI, disposable-account
+login and encrypted-item write/read/sync; preserved schema, original row counts
+and signing key with synthetic data confined to the disposable copy. It also
+confirmed removal of the temporary Vaultwarden container.
+
+The owner supplied the wrapper's actual private `status.json`:
+
+```json
+{"status":"success","started_at":1796314832.4982708,"last_success_at":1796314839.7277625,"completed_at":1796314839.7277625}
+```
+
+This records a run on December 3, 2026, 17:20:32.498–17:20:39.728 CET, lasting
+approximately 7.229 seconds. `last_success_at` equals this run's completion time;
+it is not a retained earlier success. Together with the application success
+markers, this satisfies the outstanding isolated application recovery acceptance.
+Evidence is the owner's host command output, not an agent-observed rerun. The
+status was produced by the wrapper; no result was manufactured or monitoring
+check disabled.
+
+The first recovery follow-up item is closed for this observed run. Scheduled
+future runs and the existing recovery monitor remain responsible for detecting
+regressions. A later normal monitoring result/Telegram status was not supplied
+and is not claimed here. This local restored-copy test does not establish
+replacement-host recovery, off-host backup recovery or external ingress recovery.
+No further restore, restart, Telegram event or knowledge snapshot refresh was
+performed for this acceptance documentation. Documentation validation:
+`git diff --check` passed; application tests were not repeated for this prose-only
+update (the preceding implementation validation remains recorded above).
