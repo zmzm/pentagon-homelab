@@ -110,3 +110,47 @@ exercise warning-prefixed records and Docker launch errors, verify preflight
 avoids HTTP/account work and host mounts, and reject a zero exit without completion.
 The agent's host Docker metadata inspection was denied by OS socket permissions;
 no live preflight or new restore ran from this session.
+
+## Registration API mismatch identified
+
+The owner reported a successful standalone preflight, followed by one full test
+with `exit_code=1 client_started=yes stage=register kind=http http_status=404`.
+The restore/file/SQLite checks passed again and the temporary server was removed.
+This localizes the failure to the registration request, rather than dependency
+imports or starting the client. The reported failure is not successful recovery.
+
+The client used `POST /identity/accounts/register`. Upstream explicitly removed
+that legacy route in [Vaultwarden PR #7809](https://github.com/dani-garcia/vaultwarden/pull/7809)
+on October 4, 2026. The current [identity API source](https://github.com/dani-garcia/vaultwarden/blob/main/src/api/identity.rs)
+exposes the token request and `register/finish`; when verification is disabled,
+the token is returned directly, as JSON when requested or as plain text.
+The [account API source](https://github.com/dani-garcia/vaultwarden/blob/main/src/api/core/accounts.rs)
+requires the verification token and account key pair for this registration flow.
+Sources were inspected December 3. Compose uses a mutable `latest` tag; the exact
+installed version was not retrieved because host Docker access remains denied.
+The observed 404 agrees with the upstream removal; version identity is unverified.
+
+The synthetic client now requests the token with `Accept: application/json`,
+validates a nonempty bounded token (accepting the older plain-text response too),
+and submits it once to `/identity/accounts/register/finish`. It generates a
+synthetic RSA-2048 account key pair, sends the DER public key and the private key
+encrypted under its synthetic vault key. Diagnostic stages distinguish account
+key generation, token retrieval and finishing registration. No legacy fallback,
+automatic write retry, real account login, external mail or production mount was
+added. The restored server's existing disabled-verification setting is retained.
+
+Compatibility: the client talks to the disposable server created from the running
+production image. Only the private client-to-server registration protocol and
+its parent diagnostic-stage allowlist change. Recovery status records and their
+monitoring/Telegram readers are unchanged; no migration or image rebuild is needed.
+The scripts are published into the checkout used by the installed wrapper.
+
+Validation passed: 13 client/preflight tests, six recovery publication/bundle
+tests, six Cloudflared prerequisite tests, and `git diff --check`. New cases model
+the documented registration contract with both token response formats and execute
+real client cryptography through login and encrypted-item write/read/decrypt/sync.
+Invalid tokens stop before account creation; a failed registration is not replayed
+or followed by login. These mocked HTTP tests do not establish live application
+recovery. One new isolated wrapper run is still required for acceptance, followed
+by verification of its actual exit code and fresh success status. Do not mark the
+monitoring check successful manually. No new restore was run by the agent.
