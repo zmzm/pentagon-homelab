@@ -16,6 +16,33 @@ def run(command, **kwargs):
     return subprocess.run(command, check=True, timeout=180, capture_output=True, **kwargs)
 
 
+CLIENT_STAGES = {'isolation', 'initialization', 'alive', 'ui', 'register',
+                 'login', 'profile', 'create', 'read', 'decrypt', 'sync'}
+
+
+def client_failure_diagnostic(stderr):
+    """Accept only the small client diagnostic protocol; discard arbitrary output."""
+    if not isinstance(stderr, bytes) or len(stderr) > 1024:
+        return 'diagnostic unavailable'
+    try:
+        value = json.loads(stderr)
+    except (ValueError, UnicodeError):
+        return 'diagnostic unavailable'
+    if (not isinstance(value, dict) or set(value) - {'stage', 'kind', 'http_status'}
+            or not isinstance(value.get('stage'), str) or value['stage'] not in CLIENT_STAGES
+            or value.get('kind') not in ('http', 'network', 'assertion', 'unexpected')):
+        return 'diagnostic unavailable'
+    message = 'stage=' + value['stage'] + ' kind=' + value['kind']
+    if value['kind'] == 'http':
+        code = value.get('http_status')
+        if type(code) is not int or not 100 <= code <= 599:
+            return 'diagnostic unavailable'
+        message += ' http_status=' + str(code)
+    elif 'http_status' in value:
+        return 'diagnostic unavailable'
+    return message
+
+
 def verify(restored):
     restored = require_private_restore(restored)
     data = restored / 'data/vaultwarden/data'
@@ -54,11 +81,18 @@ def verify(restored):
             time.sleep(1)
         else:
             raise RuntimeError('Recovered Vaultwarden did not become healthy')
-        client = run(['docker', 'run', '--rm', '-i', '--pull', 'never', '--network', 'container:' + name,
-                      '--label', 'com.centurylinklabs.watchtower.enable=false',
-                      '--memory', '256m', '--cpus', '1', '--env', 'HOMELAB_RECOVERY_TEST=1',
-                      '--entrypoint', 'python3', CLIENT_IMAGE, '-B', '-'],
-                     input=(ROOT / 'scripts/vaultwarden_recovery_client.py').read_bytes())
+        try:
+            client = run(['docker', 'run', '--rm', '-i', '--pull', 'never', '--network', 'container:' + name,
+                          '--label', 'com.centurylinklabs.watchtower.enable=false',
+                          '--memory', '256m', '--cpus', '1', '--env', 'HOMELAB_RECOVERY_TEST=1',
+                          '--entrypoint', 'python3', CLIENT_IMAGE, '-B', '-'],
+                         input=(ROOT / 'scripts/vaultwarden_recovery_client.py').read_bytes())
+        except subprocess.CalledProcessError as error:
+            print('FAIL: isolated Vaultwarden client ' + client_failure_diagnostic(error.stderr), flush=True)
+            raise
+        except subprocess.TimeoutExpired:
+            print('FAIL: isolated Vaultwarden client timed out.', flush=True)
+            raise
         print(client.stdout.decode().strip(), flush=True)
         assert hashlib.sha256(key.read_bytes()).digest() == before
         with sqlite3.connect(data / 'db.sqlite3') as db:
