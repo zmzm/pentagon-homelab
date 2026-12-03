@@ -1,4 +1,5 @@
 """Exercise a disposable account on isolated recovered Vaultwarden; no real user login."""
+import argparse
 import base64
 import hashlib
 import hmac
@@ -11,15 +12,20 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from cryptography.hazmat.primitives import padding
-from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 
-def main():
-    stage = 'isolation'
+def main(preflight=False):
+    print('RECOVERY_CLIENT_STARTED', flush=True)
+    stage = 'dependencies'
     try:
+        from cryptography.hazmat.primitives import padding
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+        stage = 'isolation'
         if os.environ.get('HOMELAB_RECOVERY_TEST') != '1' or {name for _, name in socket.if_nameindex()} != {'lo'}:
             raise RuntimeError('Synthetic writes require an explicitly isolated recovery network')
+        if preflight:
+            print('PASS: isolated recovery client dependencies and loopback network verified.', flush=True)
+            return 0
         stage = 'initialization'
         base = 'http://127.0.0.1:80'
         encode = lambda data: base64.b64encode(data).decode()
@@ -88,7 +94,8 @@ def main():
         print('PASS: isolated recovered Vaultwarden UI, disposable-account login and encrypted item write/read/sync.')
     except Exception as error:
         # Never serialize exception text, URLs, response bodies, account data or keys.
-        kind = ('http' if isinstance(error, urllib.error.HTTPError) else
+        kind = ('import' if isinstance(error, ImportError) else
+                'http' if isinstance(error, urllib.error.HTTPError) else
                 'network' if isinstance(error, (urllib.error.URLError, TimeoutError)) else
                 'assertion' if isinstance(error, AssertionError) else
                 'unexpected')
@@ -102,4 +109,6 @@ def main():
 
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--preflight', action='store_true', help='Check imports and isolation without HTTP or account writes')
+    raise SystemExit(main(preflight=parser.parse_args().preflight))

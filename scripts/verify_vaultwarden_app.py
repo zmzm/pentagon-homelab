@@ -1,4 +1,5 @@
 """Run recovered Vaultwarden and a synthetic client in a loopback-only network."""
+import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -16,11 +17,11 @@ def run(command, **kwargs):
     return subprocess.run(command, check=True, timeout=180, capture_output=True, **kwargs)
 
 
-CLIENT_STAGES = {'isolation', 'initialization', 'alive', 'ui', 'register',
+CLIENT_STAGES = {'dependencies', 'isolation', 'initialization', 'alive', 'ui', 'register',
                  'login', 'profile', 'create', 'read', 'decrypt', 'sync'}
 
 
-def client_failure_diagnostic(stderr):
+def diagnostic_record(stderr):
     """Accept only the small client diagnostic protocol; discard arbitrary output."""
     if not isinstance(stderr, bytes) or len(stderr) > 1024:
         return 'diagnostic unavailable'
@@ -30,7 +31,7 @@ def client_failure_diagnostic(stderr):
         return 'diagnostic unavailable'
     if (not isinstance(value, dict) or set(value) - {'stage', 'kind', 'http_status'}
             or not isinstance(value.get('stage'), str) or value['stage'] not in CLIENT_STAGES
-            or value.get('kind') not in ('http', 'network', 'assertion', 'unexpected')):
+            or value.get('kind') not in ('import', 'http', 'network', 'assertion', 'unexpected')):
         return 'diagnostic unavailable'
     message = 'stage=' + value['stage'] + ' kind=' + value['kind']
     if value['kind'] == 'http':
@@ -41,6 +42,52 @@ def client_failure_diagnostic(stderr):
     elif 'http_status' in value:
         return 'diagnostic unavailable'
     return message
+
+
+CLIENT_PASS = 'PASS: isolated recovered Vaultwarden UI, disposable-account login and encrypted item write/read/sync.'
+PREFLIGHT_PASS = 'PASS: isolated recovery client dependencies and loopback network verified.'
+
+
+def client_failure_diagnostic(stderr):
+    # Warnings may precede the record. Inspect only bounded lines, emit only the
+    # allowlisted record, and discard everything else, including raw tracebacks.
+    if isinstance(stderr, bytes):
+        for line in reversed(stderr[-4096:].splitlines()):
+            value = diagnostic_record(line)
+            if value != 'diagnostic unavailable':
+                return value
+    return 'diagnostic unavailable'
+
+
+def run_client(network, preflight=False):
+    command = ['docker', 'run', '--rm', '-i', '--pull', 'never', '--network', network,
+               '--label', 'com.centurylinklabs.watchtower.enable=false',
+               '--memory', '256m', '--cpus', '1', '--env', 'HOMELAB_RECOVERY_TEST=1',
+               '--entrypoint', 'python3', CLIENT_IMAGE, '-B', '-']
+    if preflight:
+        command.append('--preflight')
+    try:
+        client = run(command, input=(ROOT / 'scripts/vaultwarden_recovery_client.py').read_bytes())
+    except subprocess.CalledProcessError as error:
+        started = (isinstance(error.stdout, bytes) and
+                   b'RECOVERY_CLIENT_STARTED' in error.stdout[-4096:].splitlines())
+        print('FAIL: isolated Vaultwarden client/container command exit_code=' + str(error.returncode)
+              + ' client_started=' + ('yes' if started else 'no') + ' '
+              + client_failure_diagnostic(error.stderr), flush=True)
+        raise
+    except subprocess.TimeoutExpired:
+        print('FAIL: isolated Vaultwarden client/container command timed out.', flush=True)
+        raise
+    expected = PREFLIGHT_PASS if preflight else CLIENT_PASS
+    if expected.encode() not in client.stdout.splitlines():
+        print('FAIL: isolated Vaultwarden client success marker missing.', flush=True)
+        raise RuntimeError('Client did not confirm completion')
+    print(expected, flush=True)
+
+
+def preflight_client():
+    # No server, restored data, bind mounts, external network or HTTP requests.
+    run_client('none', preflight=True)
 
 
 def verify(restored):
@@ -81,19 +128,7 @@ def verify(restored):
             time.sleep(1)
         else:
             raise RuntimeError('Recovered Vaultwarden did not become healthy')
-        try:
-            client = run(['docker', 'run', '--rm', '-i', '--pull', 'never', '--network', 'container:' + name,
-                          '--label', 'com.centurylinklabs.watchtower.enable=false',
-                          '--memory', '256m', '--cpus', '1', '--env', 'HOMELAB_RECOVERY_TEST=1',
-                          '--entrypoint', 'python3', CLIENT_IMAGE, '-B', '-'],
-                         input=(ROOT / 'scripts/vaultwarden_recovery_client.py').read_bytes())
-        except subprocess.CalledProcessError as error:
-            print('FAIL: isolated Vaultwarden client ' + client_failure_diagnostic(error.stderr), flush=True)
-            raise
-        except subprocess.TimeoutExpired:
-            print('FAIL: isolated Vaultwarden client timed out.', flush=True)
-            raise
-        print(client.stdout.decode().strip(), flush=True)
+        run_client('container:' + name)
         assert hashlib.sha256(key.read_bytes()).digest() == before
         with sqlite3.connect(data / 'db.sqlite3') as db:
             assert db.execute('PRAGMA integrity_check').fetchall() == [('ok',)]
@@ -103,3 +138,14 @@ def verify(restored):
     finally:
         run(['docker', 'rm', '--force', '--volumes', name])
         print('Temporary Vaultwarden container removed.', flush=True)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--client-preflight', action='store_true', required=True,
+                        help='Check the client image without restoring or mounting data')
+    parser.parse_args()
+    try:
+        preflight_client()
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, RuntimeError):
+        raise SystemExit(1)
