@@ -25,6 +25,7 @@
     "portainer",
     "vaultwarden",
     "backrest",
+    "personal-agent-pentagon-gateway-1",
     "cloudflared",
     "watchtower"
   ],

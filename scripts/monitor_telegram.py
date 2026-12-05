@@ -33,6 +33,7 @@ CHECK_LABELS = {
     **{'container:' + name: name for name in (
         'caddy', 'unbound', 'pihole', 'pihole-adapter', 'homepage', 'portainer',
         'vaultwarden', 'backrest', 'cloudflared', 'watchtower')},
+    'container:personal-agent-pentagon-gateway-1': 'Personal agent gateway',
     'http:vaultwarden': 'Vaultwarden HTTP', 'http:backrest': 'Backrest HTTP',
     'dns:pihole': 'Pi-hole local DNS', 'dns:unbound': 'Unbound recursive DNS',
 }

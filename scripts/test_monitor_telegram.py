@@ -6,6 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 import urllib.error
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import monitor
@@ -145,6 +146,43 @@ class TelegramState(unittest.TestCase):
         text = telegram.message_text(self.state['pending'][-1])
         self.assertIn('Vaultwarden HTTP: Check is passing again', text)
         self.assertNotIn('Check Caddy', text)
+
+    def test_gateway_health_incident_survives_queue_reload_and_recovers(self):
+        name = 'personal-agent-pentagon-gateway-1'
+        key = 'container:' + name
+        config = json.loads((Path(__file__).resolve().parents[1] / 'monitoring/config.json').read_text())
+        now = monitor.datetime.datetime(2026, 12, 5, tzinfo=monitor.datetime.timezone.utc).timestamp()
+        previous = {}
+        # Exercise the configured inspect inventory, not just the formatter.
+        for state, reason in [({}, 'container_stopped'),
+                              ({'Status': 'exited'}, 'container_stopped'),
+                              ({'Status': 'running', 'Health': {'Status': 'unhealthy'}}, 'container_unhealthy'),
+                              ({'Status': 'running', 'Health': {'Status': 'healthy'}}, 'container_running')]:
+            with self.subTest(state=state):
+                rows = [{'name': '/' + entry, 'state': state if entry == name else {'Status': 'running'},
+                         'networks': {}} for entry in config['containers'] if entry != name or state]
+                process = SimpleNamespace(stdout='\n'.join(json.dumps(row) for row in rows),
+                                          returncode=0 if state else 1)
+                with patch.object(monitor, 'run', return_value=process), \
+                     patch.object(monitor, 'filesystem_status', return_value={'level': 'ok'}):
+                    results = monitor.collect({'disk': config['disk'], 'containers': config['containers'],
+                                               'container_start_grace_seconds': config['container_start_grace_seconds'],
+                                               'http': [], 'backrest': {'container': 'missing'}}, now)
+                result = results[key]
+                self.assertEqual(result['reason'], reason)
+                self.assertEqual(result['level'], 'ok' if reason == 'container_running' else 'critical')
+                messages, previous = monitor.transitions(previous, {key: result}, now, 600)
+                telegram.enqueue(self.state, messages, previous, now)
+                monitor.save_state(self.path, self.state)
+                self.state = telegram.load_state(self.path, CONFIG)
+                now += 1
+        # Missing -> stopped -> unhealthy stays one incident; healthy resolves it.
+        items = self.state['pending'][1:]  # Keep the pre-existing disk item readable.
+        self.assertEqual(len(items), 2)
+        self.assertEqual(items[0]['details'], [{'key': key, 'level': 'CRITICAL', 'reason': 'container_stopped'}])
+        self.assertEqual(items[1]['details'], [{'key': key, 'level': 'RECOVERED', 'reason': 'recovered'}])
+        self.assertIn('Personal agent gateway: Check is passing again', telegram.message_text(items[1]))
+        self.assertNotIn(name, telegram.message_text(items[0]))
 
     def test_legacy_queue_and_new_details_load_without_replaying_interrupted_sends(self):
         legacy = self.state['pending'][0]
