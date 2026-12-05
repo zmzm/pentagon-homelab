@@ -28,6 +28,7 @@ CATEGORY_ICONS = {'Disk space': '💾', 'Backups': '🗄️', 'Database backup':
 # source keys keep category-only summaries; raw check messages are never copied.
 CHECK_LABELS = {
     **LABELS,
+    'memory': 'Host memory',
     **{'container:' + name: name for name in (
         'caddy', 'unbound', 'pihole', 'pihole-adapter', 'homepage', 'portainer',
         'vaultwarden', 'backrest', 'cloudflared', 'watchtower')},
@@ -41,19 +42,26 @@ REASONS = {
     'container_unhealthy': 'Docker healthcheck is unhealthy',
     'http_failed': 'Expected HTTP response was not received',
     'dns_failed': 'DNS query failed', 'dns_answer': 'DNS answer is missing or unexpected',
+    'mount_missing': 'Required filesystem mount is missing or unexpected',
+    'disk_capacity': 'Filesystem byte capacity threshold reached',
+    'inode_capacity': 'Filesystem inode capacity threshold reached',
+    'memory_low': 'Available RAM is at or below the configured threshold',
     'recovered': 'Check is passing again',
 }
 MAX_DETAILS = 8
 
 
 def next_step(key):
+    if key.startswith('disk:'):
+        return 'Check the required mount, free space and inode usage.'
     if key.startswith('container:') or key == 'docker':
         return 'Check container state and its local health log.'
     if key.startswith('http:'):
         return 'Check Caddy, the application and its TLS certificate.'
     if key.startswith('dns:'):
         return 'Check the resolver, DNS records and upstream connectivity.'
-    return {'disk': 'Check disk usage and available space.',
+    return {'disk': 'Check the required mount, free space and inode usage.',
+            'memory': 'Inspect memory pressure and the largest processes on the host.',
             'backup': 'Inspect the latest real backup in Backrest.',
             'backup:recovery': 'Inspect the private recovery verification log.',
             'delivery-test': 'Inspect the isolated delivery test.'}[key]
@@ -184,7 +192,8 @@ def summary(messages):
         if not match:
             raise ValueError('Invalid alert transition')
         level, key = match.groups()
-        label = LABELS.get(key, 'Containers' if key.startswith('container:') else
+        label = LABELS.get(key, 'Disk space' if key.startswith('disk:') else
+                           'Containers' if key.startswith('container:') else
                            'Service endpoints' if key.startswith(('http:', 'dns:')) else 'Health check')
         pair = (level, label)
         counts[pair] = counts.get(pair, 0) + 1

@@ -5,12 +5,13 @@ import datetime
 import fcntl
 import ipaddress
 import json
+import math
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import time
+from types import SimpleNamespace
 import urllib.request
 
 import monitor_telegram
@@ -47,6 +48,106 @@ def disk_status(config, usage):
     else:
         level = 'ok'
     return {'level': level, 'message': f"Disk {config['path']}: {used:.1f}% used, {free:.1f} GiB free"}
+
+
+def mounted_at(descriptor, mount):
+    # Match the opened directory's Linux mount ID, including bind mounts. Opening
+    # first prevents an unmount between verification and statvfs from silently
+    # measuring the parent filesystem. Keep this in the collector's namespace.
+    fields = dict(line.split(':', 1) for line in Path(f'/proc/self/fdinfo/{descriptor}').read_text().splitlines())
+    identifier = fields['mnt_id'].strip()
+    for line in Path('/proc/self/mountinfo').read_text().splitlines():
+        parts = line.split()
+        if parts[0] == identifier:
+            target = re.sub(r'\\([0-7]{3})', lambda match: chr(int(match[1], 8)), parts[4])
+            return target == str(Path(mount).resolve())
+    return False
+
+
+def filesystem_status(config):
+    path = Path(config['path'])
+    descriptor = os.open(path, os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        if config.get('required_mount') and not mounted_at(descriptor, config['required_mount']):
+            return {'level': 'critical', 'reason': 'mount_missing',
+                    'message': 'Required filesystem mount is missing or does not contain the configured path'}
+        # Both observations use the same opened filesystem, never a parent fallback.
+        usage = os.statvfs(descriptor)
+    finally:
+        os.close(descriptor)
+    total = usage.f_blocks * usage.f_frsize
+    free = usage.f_bavail * usage.f_frsize
+    used = (usage.f_blocks - usage.f_bfree) * usage.f_frsize
+    result = disk_status(config, SimpleNamespace(total=total, used=used, free=free))
+    result['reason'] = 'disk_capacity'
+    if 'inode_warning_percent' in config:
+        info = usage
+        if info.f_files <= 0 or not 0 <= info.f_favail <= info.f_files:
+            raise ValueError('Inode observation unavailable')
+        used = (info.f_files - info.f_favail) / info.f_files * 100
+        level = ('critical' if used >= config['inode_critical_percent'] else
+                 'warning' if used >= config['inode_warning_percent'] else 'ok')
+        if {'ok': 0, 'warning': 1, 'critical': 2}[level] > {'ok': 0, 'warning': 1, 'critical': 2}[result['level']]:
+            result['level'], result['reason'] = level, 'inode_capacity'
+        result['message'] += f', {used:.1f}% inodes used'
+    return result
+
+
+def memory_status(config, path=Path('/proc/meminfo')):
+    values = {parts[0].rstrip(':'): int(parts[1])
+              for line in path.read_text().splitlines() if len(parts := line.split()) >= 2}
+    total, available = values['MemTotal'], values['MemAvailable']
+    if total <= 0 or not 0 <= available <= total:
+        raise ValueError('Invalid memory observation')
+    percent = available / total * 100
+    level = ('critical' if percent <= config['critical_available_percent'] else
+             'warning' if percent <= config['warning_available_percent'] else 'ok')
+    return {'level': level, 'reason': 'memory_low',
+            'message': f'RAM: {available / 1048576:.1f} GiB available ({percent:.1f}%)'}
+
+
+def validate_resource_config(config):
+    def number(value):
+        return type(value) in (int, float) and math.isfinite(value)
+
+    disks = config.get('disks', [])
+    if not isinstance(disks, list) or len(disks) > 4:
+        raise ValueError('Invalid additional filesystem list')
+    ids = set()
+    for disk in ([config['disk']] if 'disk' in config else []) + disks:
+        if not isinstance(disk, dict):
+            raise ValueError('Invalid filesystem configuration')
+        path = disk.get('path')
+        if not isinstance(path, str) or not Path(path).is_absolute():
+            raise ValueError('Filesystem path must be absolute')
+        warning, critical = disk.get('warning_percent'), disk.get('critical_percent')
+        minimum = disk.get('minimum_free_gib')
+        if (not number(warning) or not number(critical) or not 0 < warning < critical <= 100
+                or not number(minimum) or minimum < 0):
+            raise ValueError('Invalid filesystem capacity thresholds')
+        if 'required_mount' in disk:
+            mount = disk['required_mount']
+            if (not isinstance(mount, str) or not Path(mount).is_absolute()
+                    or '..' in Path(path).parts or '..' in Path(mount).parts
+                    or not Path(path).is_relative_to(Path(mount))):
+                raise ValueError('Invalid required filesystem mount')
+        if 'inode_warning_percent' in disk or 'inode_critical_percent' in disk:
+            warning, critical = disk.get('inode_warning_percent'), disk.get('inode_critical_percent')
+            if not number(warning) or not number(critical) or not 0 < warning < critical <= 100:
+                raise ValueError('Invalid inode thresholds')
+    for disk in disks:
+        identifier = disk.get('id')
+        if (not isinstance(identifier, str) or not re.fullmatch(r'[a-z][a-z0-9_-]{0,39}', identifier)
+                or identifier in ids or 'required_mount' not in disk):
+            raise ValueError('Additional filesystems require unique IDs and explicit mounts')
+        ids.add(identifier)
+    if 'memory' in config:
+        memory = config['memory']
+        if not isinstance(memory, dict):
+            raise ValueError('Invalid memory configuration')
+        warning, critical = memory.get('warning_available_percent'), memory.get('critical_available_percent')
+        if not number(warning) or not number(critical) or not 0 <= critical < warning <= 100:
+            raise ValueError('Invalid memory thresholds')
 
 
 def backup_status(operations, config, now):
@@ -204,6 +305,7 @@ def dns_status(target):
 
 def collect(config, now):
     validate_probe_config(config)
+    validate_resource_config(config)
     results = {}
     def check(key, function):
         try:
@@ -212,7 +314,11 @@ def collect(config, now):
             # Exception strings and response bodies can contain credentials or URLs.
             results[key] = {'level': 'critical', 'reason': 'check_failed',
                             'message': f'Check could not complete ({type(error).__name__})'}
-    check('disk', lambda: disk_status(config['disk'], shutil.disk_usage(config['disk']['path'])))
+    check('disk', lambda: filesystem_status(config['disk']))
+    for disk in config.get('disks', []):
+        check('disk:' + disk['id'], lambda disk=disk: filesystem_status(disk))
+    if 'memory' in config:
+        check('memory', lambda: memory_status(config['memory']))
     containers = {}
     try:
         template = '{"name":{{json .Name}},"state":{{json .State}},"networks":{{json .NetworkSettings.Networks}}}'

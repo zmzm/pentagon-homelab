@@ -7,7 +7,10 @@ reasons and next steps; it never forwards raw check messages.
 
 ## Coverage
 
-- Root disk: warning at 85%; critical at 95% or below 2 GiB free.
+- Prepared resource extension (not yet deployed): root disk warning at 85%;
+  critical at 95% or below 2 GiB free; inode warning at 85% and critical at 95%.
+  Root must be the configured mount. Available RAM warns at 10% and becomes
+  critical at 5%, including the boundary. See [resource preparation](#disk-and-memory-preparation).
 - Nine core containers: missing, stopped and unhealthy are immediately reportable.
   `container_start_grace_seconds: 180` allows a recent Docker `StartedAt` while
   health is `starting`. During grace, `/status` and `--check` report a warning,
@@ -214,7 +217,7 @@ Before a later authorized rollout:
 | Recovery schedule — isolated application acceptance passed | [Rollout on 2026-12-02](../reports/2026-12-02-recovery-schedule-rollout.md) installed/enabled the units; the next scheduled run was observed as December 6. [Token-mode correction](../reports/2026-12-02-cloudflared-recovery-mode.md) fixed the obsolete Cloudflared prerequisites. [Client fixes and live acceptance](../reports/2026-12-03-recovery-client-diagnostics.md#successful-live-acceptance) cover the registration flow and Vaultwarden 1.37.5 cipher ownership field. [Preparation](../reports/2026-12-02-recovery-schedule-preparation.md) records resource limits. Keep the timer and recovery monitor enabled for future regressions. | The owner’s December 3 run at 17:20:32–17:20:39 CET passed restored-file/SQLite, UI/login and encrypted-item write/read/sync checks; original row counts and signing key were preserved, and the temporary server was removed. Actual wrapper status was `success` with fresh `last_success_at` equal to completion. This closes the isolated application test; replacement-host/off-host/ingress recovery and later monitor/Telegram observation are not established by this run. |
 | Homepage retirement cleanup | Scope resolved by the owner on 2026-12-02: no future use, container check removed. Retained Compose/Ansible/data, Caddy route/default route check, DNS records and widget integration need a separate coordinated cleanup. Keep Pi-hole Adapter for SmallTV and the shared CA path used by other services. | No stale dashboard routing/check prerequisites or accidental explicit redeployment; unrelated services and retained delivery records remain valid. No Homepage recovery is planned. |
 | Independent monitoring and heartbeat | Choose a second device or external service, its notification account and a suitable reachable target. Specify heartbeat frequency, grace, maintenance windows and what constitutes a completed monitor run. Do not expose private dashboards just for probing. | An isolated missed-heartbeat scenario alerts without help from the homelab host. An external probe covers its intended route. Recovery is visible; a second notifier is considered if Telegram is a shared failure dependency. |
-| Disk and host resources | Read actual mounts, Docker/backup data locations, disk size/growth, inode use and available SMART data. Decide which filesystems must be mounted and which memory-pressure signals warrant intervention. | Missing mounts cannot silently fall back to checking the root filesystem; byte/inode exhaustion and applicable disk-health failures are modeled; thresholds fit observed capacity. No unapproved destructive storage tests. |
+| Disk and host resources — implementation prepared, host acceptance pending | [Resource preparation](#disk-and-memory-preparation) adds mount identity, inode capacity and available-RAM checks. Still confirm host Docker/backup mounts, growth, SMART availability and memory-pressure policy. | Offline missing-mount, byte/inode exhaustion, low-RAM and recovery scenarios pass. Host paths/thresholds, SMART and natural timer observations remain pending; no storage fault was induced. |
 | Additional application coverage | Decide whether Hermes/SmallTV and other currently container-only services are critical. Identify stable read-only readiness endpoints, expected bodies, auth boundaries, and a LAN/client-side DNS vantage point. Extend the Telegram name allowlist explicitly. | A process that runs but cannot serve its intended health endpoint is detected; checks do not invoke paid models, approve actions, write application data or leak credentials. |
 | Alert tuning after observation | Review real alerts and normal restart times; choose debounce for transient network failures, dependency grouping, reminder severity and maintenance behavior. Account for the five-minute cadence before requiring consecutive failures. | A documented detection-time target; independent failures remain visible; a Caddy or DNS outage does not create an unmanageable burst; recovery is never announced during startup grace. |
 | Metrics history and dashboards | Decide whether trend analysis justifies Prometheus/node_exporter/Grafana. Budget RAM/CPU/disk, retention, label cardinality, access control, and configuration backups. Keep metric endpoints private. | Useful host/service trends within resource and retention budgets; disk exhaustion is bounded; dashboards help diagnose actual incidents; existing alerts and independent heartbeat remain functional. |
@@ -223,3 +226,85 @@ Before a later authorized rollout:
 Keep these workstreams separate from historical acceptance reports. Updating tracked
 documentation can make the generated homelab knowledge snapshot stale; a later
 authorized refresh should reconcile it, without editing generated snapshot files.
+
+## Disk and memory preparation
+
+The 2026-12-05 change is prepared in a separate worktree, because the documented
+systemd units execute scripts directly from the main checkout. Publishing there
+can activate code on the next timer run. It is not a host rollout or acceptance.
+The prepared inventory has 17 checks; the last documented deployed inventory has 16.
+
+`disk` retains its existing check key and byte thresholds. Optional paired
+`inode_warning_percent`/`inode_critical_percent` enable inode checks; unknown or
+zero inode capacity then fails visibly. Leave them absent on filesystems such as
+FAT that do not report inode capacity. Configured `required_mount` is checked using
+the opened directory's Linux mount ID and `/proc/self/mountinfo`, including bind
+mounts. Capacity is read through the same descriptor, so unmounting a directory
+cannot silently substitute the parent filesystem. A missing path, unreadable
+mount metadata or invalid capacity is critical. Mount identity is evaluated in
+the collector's namespace; it does not pin a filesystem UUID or prove disk health.
+
+Up to four optional `disks` entries use the same fields, plus a unique `id` and
+mandatory `required_mount`. For example, after confirming an actual separate
+backup mount, add:
+
+```json
+{
+  "id": "backup",
+  "path": "/mnt/backup/repos",
+  "required_mount": "/mnt/backup",
+  "warning_percent": 85,
+  "critical_percent": 95,
+  "minimum_free_gib": 2,
+  "inode_warning_percent": 85,
+  "inode_critical_percent": 95
+}
+```
+
+This example is not enabled. Nested mounts under a configured path must be
+configured as their own required mount; an unexpected mount fails conservatively.
+Additional results use `disk:<id>`. Automatic Telegram summaries include their
+Disk space count, without sending configured paths or arbitrary IDs as details.
+
+Optional `memory` uses Linux `MemAvailable`, including reclaimable cache, rather
+than `MemFree`. At 10% available RAM it warns; at 5% it is critical. Missing or
+invalid observations fail independently from disk and application checks. This
+is a snapshot at the five-minute cadence, not sustained PSI, OOM history or swap
+pressure monitoring. The existing private `/status` RAM line remains compatible;
+its fresh check list also includes the configured memory result.
+
+Read-only observations in the restricted agent namespace on December 5 showed
+about 939 GiB root capacity, 874 GiB free, 1.2% inode use and about 82% available
+RAM. The existing 85/95% disk limits leave roughly 141/47 GiB of nominal capacity;
+10/5% RAM corresponds to roughly 1.6/0.8 GiB. These are preparation thresholds,
+not evidence of host trends. Docker inspection was denied by socket permissions,
+systemd could not reach the host bus, and `smartctl` was unavailable. No permission
+bypass was attempted. Backrest Compose declares repository data under
+`backups:/repos` and application data under `data/backrest`; their deployed mounts
+and DockerRootDir remain unconfirmed. No SMART check or second disk is enabled
+based on these incomplete observations.
+
+Before rollout, read actual host unit paths, `findmnt`/byte/inode observations,
+DockerRootDir and Backrest storage mounts, then confirm thresholds and applicable
+SMART support. Publish the collector, Telegram projector and config together
+through the established scoped host procedure; preserve all state and claims.
+Observe at least two natural timer runs and review the new result locally.
+The full scheduled-jobs playbook also changes recovery/menu resources; do not
+use it as a monitor-only shortcut. This change made no Telegram requests.
+
+Compatibility: old configs keep byte-only checks, and absent `memory`/`disks`
+adds no checks. `state.json`, Telegram schema 1, check identity, reminder clocks,
+delivery claims and private `/status` reply state retain their shapes. Existing
+queue entries load in the new reader. New optional detail keys/reason codes
+(`memory`, `mount_missing`, `disk_capacity`, `inode_capacity`, `memory_low`) are
+an extension of the Telegram reader allowlist: the previous reader rejects
+queued details containing them. Roll back thresholds/collector only while
+retaining this compatible projector, or review retained queue contents before
+an older-reader rollback. Do not delete, reset or replay pending/uncertain claims.
+
+Offline verification: 67 monitoring/Telegram tests and 11 status-command tests
+passed. Fixtures cover mount ID mismatch/bind mounts, same-descriptor capacity,
+byte/inode thresholds, unsupported inode reporting, invalid config, low/unavailable
+RAM, isolated failures, recovery, redaction and new-reader queue round trips.
+Direct read-only resource calls also passed in the agent namespace, without
+collecting application checks, changing monitor state or sending notifications.

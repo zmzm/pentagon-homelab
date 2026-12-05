@@ -3,9 +3,16 @@
   "container_start_grace_seconds": 180,
   "disk": {
     "path": "/",
+    "required_mount": "/",
     "warning_percent": 85,
     "critical_percent": 95,
-    "minimum_free_gib": 2
+    "minimum_free_gib": 2,
+    "inode_warning_percent": 85,
+    "inode_critical_percent": 95
+  },
+  "memory": {
+    "warning_available_percent": 10,
+    "critical_available_percent": 5
   },
   "containers": [
     "caddy",
