@@ -29,6 +29,7 @@ CATEGORY_ICONS = {'Disk space': '💾', 'Backups': '🗄️', 'Database backup':
 CHECK_LABELS = {
     **LABELS,
     'memory': 'Host memory',
+    'smart': 'Drive health',
     **{'container:' + name: name for name in (
         'caddy', 'unbound', 'pihole', 'pihole-adapter', 'homepage', 'portainer',
         'vaultwarden', 'backrest', 'cloudflared', 'watchtower')},
@@ -46,6 +47,8 @@ REASONS = {
     'disk_capacity': 'Filesystem byte capacity threshold reached',
     'inode_capacity': 'Filesystem inode capacity threshold reached',
     'memory_low': 'Available RAM is at or below the configured threshold',
+    'smart_failed': 'SMART reports failing drive health',
+    'smart_ok': 'SMART drive health passed',
     'recovered': 'Check is passing again',
 }
 MAX_DETAILS = 8
@@ -62,6 +65,7 @@ def next_step(key):
         return 'Check the resolver, DNS records and upstream connectivity.'
     return {'disk': 'Check the required mount, free space and inode usage.',
             'memory': 'Inspect memory pressure and the largest processes on the host.',
+            'smart': 'Inspect SMART locally and verify an independent backup.',
             'backup': 'Inspect the latest real backup in Backrest.',
             'backup:recovery': 'Inspect the private recovery verification log.',
             'delivery-test': 'Inspect the isolated delivery test.'}[key]

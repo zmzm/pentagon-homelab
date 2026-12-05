@@ -273,16 +273,32 @@ is a snapshot at the five-minute cadence, not sustained PSI, OOM history or swap
 pressure monitoring. The existing private `/status` RAM line remains compatible;
 its fresh check list also includes the configured memory result.
 
-Read-only observations in the restricted agent namespace on December 5 showed
-about 939 GiB root capacity, 874 GiB free, 1.2% inode use and about 82% available
-RAM. The existing 85/95% disk limits leave roughly 141/47 GiB of nominal capacity;
-10/5% RAM corresponds to roughly 1.6/0.8 GiB. These are preparation thresholds,
-not evidence of host trends. Docker inspection was denied by socket permissions,
-systemd could not reach the host bus, and `smartctl` was unavailable. No permission
-bypass was attempted. Backrest Compose declares repository data under
-`backups:/repos` and application data under `data/backrest`; their deployed mounts
-and DockerRootDir remain unconfirmed. No SMART check or second disk is enabled
-based on these incomplete observations.
+Host read-only verification on December 5 confirmed `/` on `/dev/nvme0n1p2`
+(ext4, rw), DockerRootDir `/var/lib/docker`, and Backrest bind mounts for
+`data/backrest/{cache,config,data,tmp}`, `backups:/repos` (rw), and the project
+root at `/userdata/homelab` (ro). Docker storage and the backup repository both
+resolve to the root filesystem; the configured `/` check covers their byte and
+inode capacity. Local backup storage shares the source disk's failure domain;
+this observation does not establish an independent copy. No second disk check
+is enabled. The installed timer services execute scripts from
+`/home/pentagon-admin/Projects/pentagon-homelab`, not the preparation worktree.
+
+Optional `smart: {"device": "/dev/nvme0n1"}` enables the `smart` health check.
+It invokes `/usr/sbin/smartctl -H DEVICE` with a 15-second timeout and no self-test
+or device mutation. Configuration accepts an absolute NVMe namespace device.
+The root system service needs no sudo; a manual unprivileged check requires the
+operator's separate device permissions. Missing tools, denied access, timeouts,
+nonzero status or absent explicit PASSED output are critical observation
+failures; exit bit 3 reports failing health. Raw device output is never sent in
+Telegram. The allowlisted detail is `Drive health`, under the existing generic
+Health check summary category.
+
+The Lexar NM790 reported PASSED with exit 0 for `-H`. The broader `-a` returned
+exit 4 because reading its self-test log failed with Invalid Field in Command,
+although the health data reported no critical warning or media errors. Using
+`-H` avoids that unsupported log without ignoring errors from the selected
+command. This check covers the drive's reported overall health, not temperature,
+wear trends, historical error counts, or a full media test.
 
 Before rollout, read actual host unit paths, `findmnt`/byte/inode observations,
 DockerRootDir and Backrest storage mounts, then confirm thresholds and applicable
@@ -292,19 +308,22 @@ Observe at least two natural timer runs and review the new result locally.
 The full scheduled-jobs playbook also changes recovery/menu resources; do not
 use it as a monitor-only shortcut. This change made no Telegram requests.
 
-Compatibility: old configs keep byte-only checks, and absent `memory`/`disks`
+Compatibility: old configs keep byte-only checks, and absent `memory`/`disks`/`smart`
 adds no checks. `state.json`, Telegram schema 1, check identity, reminder clocks,
 delivery claims and private `/status` reply state retain their shapes. Existing
 queue entries load in the new reader. New optional detail keys/reason codes
-(`memory`, `mount_missing`, `disk_capacity`, `inode_capacity`, `memory_low`) are
+(`memory`, `smart`, `mount_missing`, `disk_capacity`, `inode_capacity`,
+`memory_low`, `smart_failed`, `smart_ok`) are
 an extension of the Telegram reader allowlist: the previous reader rejects
 queued details containing them. Roll back thresholds/collector only while
 retaining this compatible projector, or review retained queue contents before
 an older-reader rollback. Do not delete, reset or replay pending/uncertain claims.
 
-Offline verification: 67 monitoring/Telegram tests and 11 status-command tests
+Offline verification: 70 monitoring/Telegram tests and 11 status-command tests
 passed. Fixtures cover mount ID mismatch/bind mounts, same-descriptor capacity,
 byte/inode thresholds, unsupported inode reporting, invalid config, low/unavailable
 RAM, isolated failures, recovery, redaction and new-reader queue round trips.
-Direct read-only resource calls also passed in the agent namespace, without
+SMART fixtures also cover failing health, denied access, malformed/unknown output,
+nonzero status despite PASSED, signal termination, timeout isolation, recovery,
+and retained Telegram queue round trips. Direct read-only resource calls also passed in the agent namespace, without
 collecting application checks, changing monitor state or sending notifications.

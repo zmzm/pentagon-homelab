@@ -106,6 +106,21 @@ def memory_status(config, path=Path('/proc/meminfo')):
             'message': f'RAM: {available / 1048576:.1f} GiB available ({percent:.1f}%)'}
 
 
+def smart_status(config):
+    # Health only: -a also reads an unsupported self-test log on this NVMe.
+    # The system unit runs as root; do not broaden sudo permissions here.
+    process = run(['/usr/sbin/smartctl', '-H', config['device']])
+    if process.returncode >= 0 and process.returncode & 8:
+        return {'level': 'critical', 'reason': 'smart_failed',
+                'message': 'SMART reports failing drive health'}
+    passed = re.search(r'^SMART overall-health self-assessment test result: PASSED\s*$',
+                       process.stdout, re.MULTILINE)
+    if process.returncode or not passed:
+        return {'level': 'critical', 'reason': 'check_failed',
+                'message': 'SMART health observation could not complete'}
+    return {'level': 'ok', 'reason': 'smart_ok', 'message': 'SMART drive health passed'}
+
+
 def validate_resource_config(config):
     def number(value):
         return type(value) in (int, float) and math.isfinite(value)
@@ -148,6 +163,11 @@ def validate_resource_config(config):
         warning, critical = memory.get('warning_available_percent'), memory.get('critical_available_percent')
         if not number(warning) or not number(critical) or not 0 <= critical < warning <= 100:
             raise ValueError('Invalid memory thresholds')
+    if 'smart' in config:
+        smart = config['smart']
+        if (not isinstance(smart, dict) or not isinstance(smart.get('device'), str)
+                or not re.fullmatch(r'/dev/nvme[0-9]+n[0-9]+', smart['device'])):
+            raise ValueError('SMART requires an absolute NVMe namespace device')
 
 
 def backup_status(operations, config, now):
@@ -319,6 +339,8 @@ def collect(config, now):
         check('disk:' + disk['id'], lambda disk=disk: filesystem_status(disk))
     if 'memory' in config:
         check('memory', lambda: memory_status(config['memory']))
+    if 'smart' in config:
+        check('smart', lambda: smart_status(config['smart']))
     containers = {}
     try:
         template = '{"name":{{json .Name}},"state":{{json .State}},"networks":{{json .NetworkSettings.Networks}}}'

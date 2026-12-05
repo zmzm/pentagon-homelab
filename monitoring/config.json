@@ -14,6 +14,9 @@
     "warning_available_percent": 10,
     "critical_available_percent": 5
   },
+  "smart": {
+    "device": "/dev/nvme0n1"
+  },
   "containers": [
     "caddy",
     "unbound",

@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import tempfile
+import subprocess
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -157,6 +158,58 @@ class ResourceIntegration(unittest.TestCase):
             telegram.enqueue(state, messages, checks, 1000)
             monitor.save_state(path, state)
             self.assertEqual(telegram.load_state(path, settings)['pending'][0]['details'], details)
+
+
+class SmartChecks(unittest.TestCase):
+    PASSED = 'SMART overall-health self-assessment test result: PASSED\n'
+
+    def test_health_failure_and_incomplete_observations(self):
+        for code, output, level, reason in (
+                (0, self.PASSED, 'ok', 'smart_ok'),
+                (8, 'SMART overall-health self-assessment test result: FAILED!', 'critical', 'smart_failed'),
+                (8, self.PASSED, 'critical', 'smart_failed'),
+                (2, 'Permission denied PRIVATE', 'critical', 'check_failed'),
+                (4, self.PASSED, 'critical', 'check_failed'),
+                (0, '', 'critical', 'check_failed'),
+                (0, 'SMART overall-health self-assessment test result: UNKNOWN', 'critical', 'check_failed'),
+                (-15, self.PASSED, 'critical', 'check_failed')):
+            with self.subTest(code=code, output=output), patch.object(monitor, 'run',
+                    return_value=SimpleNamespace(returncode=code, stdout=output)):
+                result = monitor.smart_status({'device': '/dev/nvme0n1'})
+            self.assertEqual((result['level'], result['reason']), (level, reason))
+            self.assertNotIn('PRIVATE', json.dumps(result))
+
+    def test_config_validation_precedes_device_io(self):
+        for smart in (None, {}, {'device': '-a'}, {'device': '/dev/nvme0n1;id'},
+                      {'device': '/dev/nvme0'}, {'device': 1}):
+            with self.subTest(smart=smart), patch.object(monitor, 'run') as run:
+                with self.assertRaises(ValueError):
+                    monitor.collect({'smart': smart}, 1000)
+                run.assert_not_called()
+
+    def test_timeout_is_isolated_and_alert_recovers_without_private_details(self):
+        config = {'disk': FilesystemChecks().config(), 'smart': {'device': '/dev/nvme0n1'},
+                  'containers': [], 'http': [], 'backrest': {'container': 'missing'}}
+        with patch.object(monitor, 'filesystem_status', return_value={'level': 'ok', 'message': 'ok'}), \
+                patch.object(monitor, 'run', side_effect=[
+                    subprocess.TimeoutExpired('PRIVATE', 15), SimpleNamespace(stdout='', returncode=0)]):
+            results = monitor.collect(config, 1000)
+        self.assertEqual(results['disk']['level'], 'ok')
+        self.assertEqual(results['smart']['reason'], 'check_failed')
+        messages, checks = monitor.transitions({}, {'smart': results['smart']}, 1000, 600)
+        settings = {'bot_id': '123', 'chat_id': '456'}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'telegram.json'
+            state = telegram.load_state(path, settings)
+            telegram.enqueue(state, messages, checks, 1000)
+            monitor.save_state(path, state)
+            item = telegram.load_state(path, settings)['pending'][0]
+            text = telegram.message_text(item)
+            self.assertIn('Drive health', text)
+            self.assertNotIn('PRIVATE', text)
+        messages, _ = monitor.transitions(checks, {'smart': {'level': 'ok', 'reason': 'smart_ok',
+                                                            'message': 'passed'}}, 1001, 600)
+        self.assertEqual(messages, ['RECOVERED [smart] passed'])
 
 
 if __name__ == '__main__':
