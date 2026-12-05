@@ -11,7 +11,7 @@ reasons and next steps; it never forwards raw check messages.
   critical at 95% or below 2 GiB free; inode warning at 85% and critical at 95%.
   Root must be the configured mount. Available RAM warns at 10% and becomes
   critical at 5%, including the boundary. See [resource preparation](#disk-and-memory-preparation).
-- Nine deployed core containers; the prepared gateway extension adds a tenth
+- Ten deployed containers, including the personal-agent gateway
   (see [gateway coverage preparation](#gateway-coverage-preparation)).
   Missing, stopped and unhealthy are immediately reportable.
   `container_start_grace_seconds: 180` allows a recent Docker `StartedAt` while
@@ -41,7 +41,7 @@ The atomic config update is read on the next timer run or fresh `/status`; no
 service restart is required. Retirement validation passed 56 offline monitoring
 tests plus a fixture check of the 16-check inventory, no false recovery and retained
 Homepage queue readability. The original 17-check live report remains historical.
-The prepared extension covers the personal-agent gateway's existing Docker health
+The gateway extension covers the personal-agent gateway's existing Docker health
 check; Hermes itself and SmallTV containers remain outside this scope. Public routing, client-side DNS
 paths, TCP DNS, comprehensive DNS correctness, backup integrity beyond the isolated
 recovery test, and host availability from outside are not proved by these checks.
@@ -221,7 +221,7 @@ Before a later authorized rollout:
 | Homepage retirement cleanup | Scope resolved by the owner on 2026-12-02: no future use, container check removed. Retained Compose/Ansible/data, Caddy route/default route check, DNS records and widget integration need a separate coordinated cleanup. Keep Pi-hole Adapter for SmallTV and the shared CA path used by other services. | No stale dashboard routing/check prerequisites or accidental explicit redeployment; unrelated services and retained delivery records remain valid. No Homepage recovery is planned. |
 | Independent monitoring and heartbeat | Choose a second device or external service, its notification account and a suitable reachable target. Specify heartbeat frequency, grace, maintenance windows and what constitutes a completed monitor run. Do not expose private dashboards just for probing. | An isolated missed-heartbeat scenario alerts without help from the homelab host. An external probe covers its intended route. Recovery is visible; a second notifier is considered if Telegram is a shared failure dependency. |
 | Disk and host resources — deployed and observed | [Resource acceptance](#disk-and-memory-preparation) records verified root/Docker/backup storage, inode and available-RAM thresholds, SMART health and two natural timer runs on December 5. Growth trends, sustained memory pressure and independent backup storage remain separate follow-ups. | Offline fault/recovery scenarios pass; two host runs reported 18 checks and no problems. No storage fault or new incident delivery was induced. |
-| Additional application coverage | [Gateway coverage](#gateway-coverage-preparation) is prepared; host identity and healthy Docker state are confirmed, with rollout pending. Decide whether Hermes/SmallTV and other currently container-only services are critical. Identify stable read-only readiness endpoints, expected bodies, auth boundaries, and a LAN/client-side DNS vantage point. Extend the Telegram name allowlist explicitly. | A process that runs but cannot serve its intended health endpoint is detected; checks do not invoke paid models, approve actions, write application data or leak credentials. |
+| Additional application coverage | [Gateway coverage](#gateway-coverage-preparation) is deployed after owner authorization on December 5; rollout observations are recorded below. Decide whether Hermes/SmallTV and other currently container-only services are critical. Identify stable read-only readiness endpoints, expected bodies, auth boundaries, and a LAN/client-side DNS vantage point. Extend the Telegram name allowlist explicitly. | A process that runs but cannot serve its intended health endpoint is detected; checks do not invoke paid models, approve actions, write application data or leak credentials. |
 | Alert tuning after observation | Review real alerts and normal restart times; choose debounce for transient network failures, dependency grouping, reminder severity and maintenance behavior. Account for the five-minute cadence before requiring consecutive failures. | A documented detection-time target; independent failures remain visible; a Caddy or DNS outage does not create an unmanageable burst; recovery is never announced during startup grace. |
 | Metrics history and dashboards | Decide whether trend analysis justifies Prometheus/node_exporter/Grafana. Budget RAM/CPU/disk, retention, label cardinality, access control, and configuration backups. Keep metric endpoints private. | Useful host/service trends within resource and retention budgets; disk exhaustion is bounded; dashboards help diagnose actual incidents; existing alerts and independent heartbeat remain functional. |
 | Backup/recovery objectives | Agree acceptable data loss and recovery time, compare real schedules/durations with 36h/192h/35min limits, and choose off-host copy and replacement-host restore scope. | Fresh successful backups and isolated restore evidence meet those objectives; separately observed off-host/replacement-host recovery supports claims beyond the current local test. |
@@ -346,16 +346,20 @@ message, recovery job or independent-backup test was triggered.
 
 ## Gateway coverage preparation
 
-Prepared on December 5 in a separate worktree; not deployed. The config adds
+Prepared on December 5 in a separate worktree and published after owner
+authorization at 21:56 CET. The config adds
 `personal-agent-pentagon-gateway-1`, the Compose-generated name for project
-`personal-agent`, service `pentagon-gateway`, instance 1. This raises the prepared
+`personal-agent`, service `pentagon-gateway`, instance 1. This raises the deployed
 inventory from 18 to 19 checks. Follow-up read-only host inspection on December 5
 at 21:53 CET confirmed the actual name using `sudo -n docker ps` and
 `sudo -n docker inspect --format '{{json .State}}' personal-agent-pentagon-gateway-1`.
 The container was running with `Health.Status: healthy`, zero failing streak and
 five retained successful healthcheck exits. The sandbox blocked sudo, but approved
 host execution succeeded; the earlier socket-permission limitation no longer
-blocks this preflight. This observation does not publish the monitor config.
+blocks this preflight. Health inspection alone did not publish the monitor config;
+the later authorized fast-forward of the primary checkout from `b448476` to
+`ce47547` published the config and Telegram projector together. No unit, timer,
+service or container was restarted; existing state and delivery claims were retained.
 
 The collector uses the existing Docker inspect path and startup grace. The
 gateway's existing healthcheck requests its private `/health` every 20 seconds
@@ -379,6 +383,13 @@ healthy gateway states, incident deduplication, queue save/load and recovery.
 No real Docker or Telegram call is made by these tests. Host preflight also
 confirmed that the enabled timer executes this repository's primary checkout;
 its 21:51:52 CET run still reported 18 checks, zero problems and no pending or
-held Telegram deliveries. After authorized publication, observe at least two
-natural timer runs. A private `/status` reply requires a fresh owner command;
-do not manufacture Telegram updates or induce a production outage.
+held Telegram deliveries. Two natural runs after publication, at 21:56:59 and
+22:02:02 CET on December 5, each reported
+`CHECK 19 checks; 0 problems; 0 alert changes/reminders` and
+`Telegram delivery: 0 pending; 0 require review; queue_full=False`, with service
+exit status 0. These runs confirm the deployed 19-check collection and state
+processing; they do not exercise delivery of a new incident. A private `/status`
+reply requires a fresh owner command and was not exercised; no Telegram update
+or production outage was manufactured for this rollout. No knowledge snapshot
+refresh was performed; the generated homelab corpus may remain stale until a
+separately authorized refresh.
