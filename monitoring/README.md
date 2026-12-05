@@ -327,3 +327,15 @@ SMART fixtures also cover failing health, denied access, malformed/unknown outpu
 nonzero status despite PASSED, signal termination, timeout isolation, recovery,
 and retained Telegram queue round trips. Direct read-only resource calls also passed in the agent namespace, without
 collecting application checks, changing monitor state or sending notifications.
+
+Host rollout acceptance on December 5, 2026 (Europe/Warsaw): the clean primary
+checkout was fast-forwarded from `3470546` to `c1edd29`, including prepared
+resource commit `5f67584`. No unit, timer, service or container was restarted;
+existing state and delivery claims were left in place. Direct resource reads
+reported 873.9 GiB free, 1.2% inode use and 81.5% available RAM. Natural timer
+runs at 20:15:48 and 20:20:50 each logged `CHECK 18 checks; 0 problems; 0 alert
+changes/reminders` and `Telegram delivery: 0 pending; 0 require review;
+queue_full=False`. The service result was success with exit status 0. These runs
+confirm collection and state processing, including the enabled SMART health
+check; they do not exercise delivery of a new incident. No synthetic Telegram
+message, recovery job or independent-backup test was triggered.
