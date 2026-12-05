@@ -7,7 +7,7 @@ reasons and next steps; it never forwards raw check messages.
 
 ## Coverage
 
-- Prepared resource extension (not yet deployed): root disk warning at 85%;
+- Deployed resource checks: root disk warning at 85%;
   critical at 95% or below 2 GiB free; inode warning at 85% and critical at 95%.
   Root must be the configured mount. Available RAM warns at 10% and becomes
   critical at 5%, including the boundary. See [resource preparation](#disk-and-memory-preparation).
@@ -220,8 +220,8 @@ Before a later authorized rollout:
 | Recovery schedule — isolated application acceptance passed | [Rollout on 2026-12-02](../reports/2026-12-02-recovery-schedule-rollout.md) installed/enabled the units; the next scheduled run was observed as December 6. [Token-mode correction](../reports/2026-12-02-cloudflared-recovery-mode.md) fixed the obsolete Cloudflared prerequisites. [Client fixes and live acceptance](../reports/2026-12-03-recovery-client-diagnostics.md#successful-live-acceptance) cover the registration flow and Vaultwarden 1.37.5 cipher ownership field. [Preparation](../reports/2026-12-02-recovery-schedule-preparation.md) records resource limits. Keep the timer and recovery monitor enabled for future regressions. | The owner’s December 3 run at 17:20:32–17:20:39 CET passed restored-file/SQLite, UI/login and encrypted-item write/read/sync checks; original row counts and signing key were preserved, and the temporary server was removed. Actual wrapper status was `success` with fresh `last_success_at` equal to completion. This closes the isolated application test; replacement-host/off-host/ingress recovery and later monitor/Telegram observation are not established by this run. |
 | Homepage retirement cleanup | Scope resolved by the owner on 2026-12-02: no future use, container check removed. Retained Compose/Ansible/data, Caddy route/default route check, DNS records and widget integration need a separate coordinated cleanup. Keep Pi-hole Adapter for SmallTV and the shared CA path used by other services. | No stale dashboard routing/check prerequisites or accidental explicit redeployment; unrelated services and retained delivery records remain valid. No Homepage recovery is planned. |
 | Independent monitoring and heartbeat | Choose a second device or external service, its notification account and a suitable reachable target. Specify heartbeat frequency, grace, maintenance windows and what constitutes a completed monitor run. Do not expose private dashboards just for probing. | An isolated missed-heartbeat scenario alerts without help from the homelab host. An external probe covers its intended route. Recovery is visible; a second notifier is considered if Telegram is a shared failure dependency. |
-| Disk and host resources — implementation prepared, host acceptance pending | [Resource preparation](#disk-and-memory-preparation) adds mount identity, inode capacity and available-RAM checks. Still confirm host Docker/backup mounts, growth, SMART availability and memory-pressure policy. | Offline missing-mount, byte/inode exhaustion, low-RAM and recovery scenarios pass. Host paths/thresholds, SMART and natural timer observations remain pending; no storage fault was induced. |
-| Additional application coverage | [Gateway coverage](#gateway-coverage-preparation) is prepared, with host identity and rollout pending. Decide whether Hermes/SmallTV and other currently container-only services are critical. Identify stable read-only readiness endpoints, expected bodies, auth boundaries, and a LAN/client-side DNS vantage point. Extend the Telegram name allowlist explicitly. | A process that runs but cannot serve its intended health endpoint is detected; checks do not invoke paid models, approve actions, write application data or leak credentials. |
+| Disk and host resources — deployed and observed | [Resource acceptance](#disk-and-memory-preparation) records verified root/Docker/backup storage, inode and available-RAM thresholds, SMART health and two natural timer runs on December 5. Growth trends, sustained memory pressure and independent backup storage remain separate follow-ups. | Offline fault/recovery scenarios pass; two host runs reported 18 checks and no problems. No storage fault or new incident delivery was induced. |
+| Additional application coverage | [Gateway coverage](#gateway-coverage-preparation) is prepared; host identity and healthy Docker state are confirmed, with rollout pending. Decide whether Hermes/SmallTV and other currently container-only services are critical. Identify stable read-only readiness endpoints, expected bodies, auth boundaries, and a LAN/client-side DNS vantage point. Extend the Telegram name allowlist explicitly. | A process that runs but cannot serve its intended health endpoint is detected; checks do not invoke paid models, approve actions, write application data or leak credentials. |
 | Alert tuning after observation | Review real alerts and normal restart times; choose debounce for transient network failures, dependency grouping, reminder severity and maintenance behavior. Account for the five-minute cadence before requiring consecutive failures. | A documented detection-time target; independent failures remain visible; a Caddy or DNS outage does not create an unmanageable burst; recovery is never announced during startup grace. |
 | Metrics history and dashboards | Decide whether trend analysis justifies Prometheus/node_exporter/Grafana. Budget RAM/CPU/disk, retention, label cardinality, access control, and configuration backups. Keep metric endpoints private. | Useful host/service trends within resource and retention budgets; disk exhaustion is bounded; dashboards help diagnose actual incidents; existing alerts and independent heartbeat remain functional. |
 | Backup/recovery objectives | Agree acceptable data loss and recovery time, compare real schedules/durations with 36h/192h/35min limits, and choose off-host copy and replacement-host restore scope. | Fresh successful backups and isolated restore evidence meet those objectives; separately observed off-host/replacement-host recovery supports claims beyond the current local test. |
@@ -232,10 +232,11 @@ authorized refresh should reconcile it, without editing generated snapshot files
 
 ## Disk and memory preparation
 
-The 2026-12-05 change is prepared in a separate worktree, because the documented
-systemd units execute scripts directly from the main checkout. Publishing there
-can activate code on the next timer run. It is not a host rollout or acceptance.
-The prepared inventory has 17 checks; the last documented deployed inventory has 16.
+The 2026-12-05 resource change was prepared in a separate worktree, because the
+documented systemd units execute scripts directly from the main checkout.
+Publishing there activates code on the next timer run. Resource rollout and
+acceptance are recorded below: the deployed inventory has 18 checks, including
+SMART health.
 
 `disk` retains its existing check key and byte thresholds. Optional paired
 `inode_warning_percent`/`inode_critical_percent` enable inode checks; unknown or
@@ -348,9 +349,13 @@ message, recovery job or independent-backup test was triggered.
 Prepared on December 5 in a separate worktree; not deployed. The config adds
 `personal-agent-pentagon-gateway-1`, the Compose-generated name for project
 `personal-agent`, service `pentagon-gateway`, instance 1. This raises the prepared
-inventory from 18 to 19 checks. Host Docker inspection was denied by OS socket
-permissions, including outside the sandbox; the actual name and healthcheck
-remain unverified. Confirm them before publishing this config.
+inventory from 18 to 19 checks. Follow-up read-only host inspection on December 5
+at 21:53 CET confirmed the actual name using `sudo -n docker ps` and
+`sudo -n docker inspect --format '{{json .State}}' personal-agent-pentagon-gateway-1`.
+The container was running with `Health.Status: healthy`, zero failing streak and
+five retained successful healthcheck exits. The sandbox blocked sudo, but approved
+host execution succeeded; the earlier socket-permission limitation no longer
+blocks this preflight. This observation does not publish the monitor config.
 
 The collector uses the existing Docker inspect path and startup grace. The
 gateway's existing healthcheck requests its private `/health` every 20 seconds
@@ -367,10 +372,13 @@ an older projector omits the new named detail while retaining category counts.
 Rollback both files together and retain all state; removing coverage does not
 announce recovery.
 
-Offline verification passed 71 monitoring/Telegram tests, 11 private status-command
-tests and eight SmallTV monitor-summary tests. The added fixture
+Follow-up offline verification passed 71 monitoring/Telegram tests, 11 private
+status-command tests and all 30 SmallTV tests. The added fixture
 exercises configured Docker inspection with missing, stopped, unhealthy and
 healthy gateway states, incident deduplication, queue save/load and recovery.
-No real Docker or Telegram call is made by these tests. Before rollout, confirm
-the deployed Compose name and healthcheck, then observe at least two natural
-timer runs and review private `/status`; do not induce a production outage.
+No real Docker or Telegram call is made by these tests. Host preflight also
+confirmed that the enabled timer executes this repository's primary checkout;
+its 21:51:52 CET run still reported 18 checks, zero problems and no pending or
+held Telegram deliveries. After authorized publication, observe at least two
+natural timer runs. A private `/status` reply requires a fresh owner command;
+do not manufacture Telegram updates or induce a production outage.
